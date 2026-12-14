@@ -9,3 +9,7 @@
 - [ ] Backup is consistent while Garmr is running
 - [ ] Runs nightly
 - [ ] Restore procedure is documented and tested once
+
+## Notes
+
+- SQLite runs in WAL mode (set in `src/db.ts`), so a plain file copy can miss committed data held in the `-wal` file. Use `VACUUM INTO` or the SQLite online backup API, not `cp`.

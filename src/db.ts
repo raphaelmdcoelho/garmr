@@ -15,7 +15,9 @@ export function openDatabase(path: string): { db: DatabaseSync; schemaVersion: n
   const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
 
   for (const file of files) {
-    const version = Number.parseInt(file, 10);
+    const match = /^(\d+)_.+\.sql$/.exec(file);
+    if (!match) throw new Error(`Invalid migration filename: ${file} (expected NNNN_name.sql)`);
+    const version = Number(match[1]);
     if (applied.has(version)) continue;
     db.exec("BEGIN");
     try {
