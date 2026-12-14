@@ -121,3 +121,17 @@ test("redeeming a re-issued Invite replaces the password and ends the User's ses
   const fresh = await fetch(`${url}/signin`, form({ email: "alice@example.com", password: "a brand new password" }));
   expect(fresh.status).toBe(200);
 });
+
+test("admin POSTs from another origin are refused, and Invite pages are not cacheable", async () => {
+  const { url, adminCookie } = await setup();
+  const post = (origin?: string) =>
+    fetch(`${url}/admin/users`, {
+      ...form({ email: "eve@example.com" }),
+      headers: { ...form({}).headers, cookie: adminCookie, ...(origin ? { origin } : {}) },
+    });
+
+  expect((await post("https://evil.example.net")).status).toBe(403);
+  const ok = await post("https://auth.example.com");
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("cache-control")).toBe("no-store");
+});

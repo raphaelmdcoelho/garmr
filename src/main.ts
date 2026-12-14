@@ -2,6 +2,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { startApp } from "./app.js";
 
+if (process.env.NODE_ENV === "production" && !process.env.GARMR_BASE_URL) {
+  throw new Error("GARMR_BASE_URL is required in production (Invite links are built from it)");
+}
+
 const dbPath = process.env.GARMR_DB_PATH ?? "data/garmr.db";
 mkdirSync(dirname(dbPath), { recursive: true });
 

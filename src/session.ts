@@ -37,6 +37,11 @@ export function endSession(db: DatabaseSync, req: FastifyRequest, reply: Fastify
   setCookie(reply, "", 0);
 }
 
+/** Ends every session of a User, e.g. when their credentials are reset. */
+export function endSessionsFor(db: DatabaseSync, userId: number | bigint) {
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+}
+
 /** The signed-in User for this request, or undefined. Reuse this for any route that needs one. */
 export function currentUser(db: DatabaseSync, req: FastifyRequest, now: Clock): SessionUser | undefined {
   const token = tokenFrom(req);

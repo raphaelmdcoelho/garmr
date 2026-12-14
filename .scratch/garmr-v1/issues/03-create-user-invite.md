@@ -19,4 +19,6 @@
 - Re-issuing deletes the User's unused Invites. The old password and sessions stay valid until the new Invite is redeemed; redemption then sets the new password and deletes all that User's sessions.
 - Time is injectable (`startApp({ now })`) so tests can check the 7-day expiry. `baseUrl` (from `GARMR_BASE_URL`) builds the displayed Invite links.
 - Garmr sends no email: no mail code or dependency was added.
+- Admin routes share one `preHandler` (401/403, same-origin check on POST) and are served `no-store`. `main.ts` refuses to start in production without `GARMR_BASE_URL`.
+- Re-issue leaves the old password and sessions valid until the new Invite is redeemed (deliberate; a lost link must not lock someone out).
 - Not audited yet (ticket 04). Docker/Caddy path checked by hand.

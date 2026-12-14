@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./admin.js";
 import { transaction } from "./db.js";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
-import { currentUser, endSession, startSession } from "./session.js";
+import { currentUser, endSession, endSessionsFor, startSession } from "./session.js";
 import { hashToken } from "./tokens.js";
 
 export interface RouteOptions {
@@ -60,7 +60,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
         if (!consumed) return false;
         const userId = consumed.user_id as number;
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
-        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+        endSessionsFor(db, userId);
         return true;
       });
       if (!redeemed) return notFound(reply);
