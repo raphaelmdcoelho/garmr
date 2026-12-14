@@ -1,0 +1,19 @@
+services:
+  garmr:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - garmr-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      GARMR_DOMAIN: ${GARMR_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [garmr]
+volumes:
+  garmr-data:
+  caddy-data:

@@ -4,9 +4,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Container starts and serves the health endpoint through Caddy
-- [ ] Migrations run on startup
-- [ ] One test runs in CI
-- [ ] Only free/open-source dependencies
+- [x] Container starts and serves the health endpoint through Caddy
+- [x] Migrations run on startup
+- [x] One test runs in CI
+- [x] Only free/open-source dependencies
+
+## Notes
+
+- Uses Node's built-in `node:sqlite` (Node 24+) instead of a native SQLite package: free, no native build.
+- Docker and Caddy are verified by hand (`docker compose up`, `curl -k https://localhost/health`), not by automated tests.

@@ -1,0 +1,3 @@
+{$GARMR_DOMAIN:localhost} {
+	reverse_proxy garmr:3000
+}
