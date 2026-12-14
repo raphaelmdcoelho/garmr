@@ -2,6 +2,8 @@ services:
   garmr:
     build: .
     restart: unless-stopped
+    environment:
+      GARMR_BASE_URL: https://${GARMR_DOMAIN:-localhost}
     volumes:
       - garmr-data:/data
   caddy:

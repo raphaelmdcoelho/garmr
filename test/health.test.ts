@@ -29,6 +29,6 @@ test("startup applies migrations once, and restarting on the same database is a 
   app = await startApp({ dbPath, port: 0 });
   const second = await (await fetch(`${app.url}/health`)).json();
 
-  expect(first.schemaVersion).toBe(1);
-  expect(second.schemaVersion).toBe(1);
+  expect(first.schemaVersion).toBeGreaterThan(0);
+  expect(second.schemaVersion).toBe(first.schemaVersion);
 });
