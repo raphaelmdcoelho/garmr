@@ -1,26 +1,35 @@
 import type { DatabaseSync } from "node:sqlite";
+import { transaction } from "./db.js";
 import { hashToken, newToken } from "./tokens.js";
+
+export type Clock = () => number;
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Creates an Admin without a password and returns the path of their Invite link. */
-export function createAdmin(db: DatabaseSync, email: string): string {
-  const now = Date.now();
+/** Issues a fresh Invite for a User, replacing any unused one, and returns its link path. */
+export function issueInvite(db: DatabaseSync, userId: number | bigint, now: Clock = Date.now): string {
   const token = newToken();
-  db.exec("BEGIN");
-  try {
-    const { lastInsertRowid } = db
-      .prepare("INSERT INTO users (email, is_admin, created_at) VALUES (?, 1, ?)")
-      .run(email, now);
+  transaction(db, () => {
+    db.prepare("DELETE FROM invites WHERE user_id = ? AND used_at IS NULL").run(userId);
     db.prepare("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
       hashToken(token),
-      lastInsertRowid,
-      now + INVITE_TTL_MS,
+      userId,
+      now() + INVITE_TTL_MS,
     );
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
   return `/invite/${token}`;
 }
+
+/** Creates a User with no password and returns their id and Invite link path. */
+export function createUser(db: DatabaseSync, email: string, isAdmin: boolean, now: Clock = Date.now) {
+  return transaction(db, () => {
+    const { lastInsertRowid } = db
+      .prepare("INSERT INTO users (email, is_admin, created_at) VALUES (?, ?, ?)")
+      .run(email, isAdmin ? 1 : 0, now());
+    return { userId: Number(lastInsertRowid), invitePath: issueInvite(db, lastInsertRowid, now) };
+  });
+}
+
+/** Creates an Admin without a password and returns the path of their Invite link. */
+export const createAdmin = (db: DatabaseSync, email: string, now: Clock = Date.now) =>
+  createUser(db, email, true, now).invitePath;

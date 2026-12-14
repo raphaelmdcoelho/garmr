@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startApp, type RunningApp } from "../src/app.js";
 import { openDatabase } from "../src/db.js";
 import { createAdmin } from "../src/admin.js";
+import { cookieOf, form } from "./helpers.js";
 
 let app: RunningApp | undefined;
 afterEach(async () => {
@@ -30,12 +31,6 @@ test("create-admin yields an Invite link that serves a set-password form; unknow
   expect((await fetch(`${url}/invite/not-a-real-token`)).status).toBe(404);
 });
 
-const form = (data: Record<string, string>) => ({
-  method: "POST",
-  headers: { "content-type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams(data).toString(),
-});
-const cookieOf = (res: Response) => res.headers.getSetCookie()[0]?.split(";")[0] ?? "";
 
 test("Admin redeems the Invite, signs in with the password and is recognised on /me", async () => {
   const { invitePath, url } = await setup("admin@example.com");

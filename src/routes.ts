@@ -1,8 +1,15 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
+import type { Clock } from "./admin.js";
+import { transaction } from "./db.js";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
 import { currentUser, endSession, startSession } from "./session.js";
 import { hashToken } from "./tokens.js";
+
+export interface RouteOptions {
+  now: Clock;
+  baseUrl: string;
+}
 
 const inviteForm = `<!doctype html><title>Garmr</title>
 <h1>Set your password</h1>
@@ -14,7 +21,7 @@ const signinForm = `<!doctype html><title>Garmr</title>
 <form method="post"><input type="email" name="email" required autofocus>
 <input type="password" name="password" required><button>Sign in</button></form>`;
 
-export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
+export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now }: RouteOptions) {
   server.addContentTypeParser(
     "application/x-www-form-urlencoded",
     { parseAs: "string" },
@@ -25,7 +32,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
   const openInvite = (token: string) =>
     db
       .prepare("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
-      .get(hashToken(token), Date.now());
+      .get(hashToken(token), now());
 
   server.get<{ Params: { token: string } }>("/invite/:token", async (req, reply) => {
     if (!openInvite(req.params.token)) return notFound(reply);
@@ -43,24 +50,20 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
       }
       const hash = await hashPassword(password);
       const tokenHash = hashToken(req.params.token);
-      db.exec("BEGIN");
-      try {
-        // Consuming the Invite and setting the password succeed or fail together.
+      // Consuming the Invite and setting the password succeed or fail together.
+      const redeemed = transaction(db, () => {
         const consumed = db
           .prepare(
             "UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
           )
-          .get(Date.now(), tokenHash, Date.now());
-        if (!consumed) {
-          db.exec("ROLLBACK");
-          return notFound(reply);
-        }
-        db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, consumed.user_id as number);
-        db.exec("COMMIT");
-      } catch (err) {
-        db.exec("ROLLBACK");
-        throw err;
-      }
+          .get(now(), tokenHash, now());
+        if (!consumed) return false;
+        const userId = consumed.user_id as number;
+        db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+        return true;
+      });
+      if (!redeemed) return notFound(reply);
       return reply.type("text/html").send("Password set. You can now sign in.");
     },
   );
@@ -75,7 +78,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
     const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
     if (!user?.password_hash || !ok) return reply.code(401).send("Invalid email or password");
 
-    startSession(db, reply, user.id);
+    startSession(db, reply, user.id, now);
     return { ok: true };
   });
 
@@ -85,7 +88,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
   });
 
   server.get("/me", async (req, reply) => {
-    const user = currentUser(db, req);
+    const user = currentUser(db, req, now);
     if (!user) return reply.code(401).send({ error: "not signed in" });
     return user;
   });

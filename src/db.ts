@@ -33,3 +33,17 @@ export function openDatabase(path: string): { db: DatabaseSync; schemaVersion: n
   const row = db.prepare("SELECT MAX(version) AS v FROM schema_migrations").get();
   return { db, schemaVersion: Number(row?.v ?? 0) };
 }
+
+/** Runs fn in a transaction: commits if it returns, rolls back if it throws. Joins one already open. */
+export function transaction<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) return fn();
+  db.exec("BEGIN");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}

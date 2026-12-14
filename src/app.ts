@@ -1,11 +1,17 @@
 import Fastify from "fastify";
+import type { Clock } from "./admin.js";
 import { openDatabase } from "./db.js";
+import { registerAdminRoutes } from "./admin-routes.js";
 import { registerRoutes } from "./routes.js";
 
 export interface StartOptions {
   dbPath: string;
   port?: number;
   host?: string;
+  /** Public base URL, used to build Invite links. */
+  baseUrl?: string;
+  /** Clock in ms since epoch; injectable so tests can move time. */
+  now?: Clock;
 }
 
 export interface RunningApp {
@@ -16,7 +22,9 @@ export interface RunningApp {
 export async function startApp(opts: StartOptions): Promise<RunningApp> {
   const { db, schemaVersion } = openDatabase(opts.dbPath);
   const server = Fastify();
-  registerRoutes(server, db);
+  const routeOptions = { now: opts.now ?? Date.now, baseUrl: opts.baseUrl ?? "http://localhost:3000" };
+  registerRoutes(server, db, routeOptions);
+  registerAdminRoutes(server, db, routeOptions);
   server.get("/health", async () => ({ status: "ok", schemaVersion }));
   const url = await server.listen({ port: opts.port ?? 3000, host: opts.host ?? "127.0.0.1" });
   return { url, close: async () => {

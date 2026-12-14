@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
+import type { Clock } from "./admin.js";
 import { hashToken, newToken } from "./tokens.js";
 
 const COOKIE = "garmr_session";
@@ -20,12 +21,12 @@ function tokenFrom(req: FastifyRequest): string | undefined {
   }
 }
 
-export function startSession(db: DatabaseSync, reply: FastifyReply, userId: number) {
+export function startSession(db: DatabaseSync, reply: FastifyReply, userId: number | bigint, now: Clock) {
   const token = newToken();
   db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
     hashToken(token),
     userId,
-    Date.now() + TTL_MS,
+    now() + TTL_MS,
   );
   setCookie(reply, token, TTL_MS / 1000);
 }
@@ -37,7 +38,7 @@ export function endSession(db: DatabaseSync, req: FastifyRequest, reply: Fastify
 }
 
 /** The signed-in User for this request, or undefined. Reuse this for any route that needs one. */
-export function currentUser(db: DatabaseSync, req: FastifyRequest): SessionUser | undefined {
+export function currentUser(db: DatabaseSync, req: FastifyRequest, now: Clock): SessionUser | undefined {
   const token = tokenFrom(req);
   if (!token) return undefined;
   const row = db
@@ -45,6 +46,6 @@ export function currentUser(db: DatabaseSync, req: FastifyRequest): SessionUser 
       `SELECT u.email, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
-    .get(hashToken(token), Date.now()) as { email: string; is_admin: number } | undefined;
+    .get(hashToken(token), now()) as { email: string; is_admin: number } | undefined;
   return row && { email: row.email, isAdmin: row.is_admin === 1 };
 }

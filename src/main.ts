@@ -7,6 +7,7 @@ mkdirSync(dirname(dbPath), { recursive: true });
 
 const app = await startApp({
   dbPath,
+  baseUrl: process.env.GARMR_BASE_URL,
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? "0.0.0.0",
 });

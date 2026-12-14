@@ -1,0 +1,67 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { DatabaseSync } from "node:sqlite";
+import { createUser, issueInvite } from "./admin.js";
+import type { RouteOptions } from "./routes.js";
+import { currentUser } from "./session.js";
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const page = (body: string) => `<!doctype html><title>Garmr admin</title>${body}`;
+
+export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, { now, baseUrl }: RouteOptions) {
+  const base = baseUrl.replace(/\/$/, "");
+
+  /** The signed-in Admin, or undefined after sending 401 (not signed in) / 403 (not an Admin). */
+  function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
+    const user = currentUser(db, req, now);
+    if (!user) return void reply.code(401).send("Sign in required");
+    if (!user.isAdmin) return void reply.code(403).send("Admins only");
+    return user;
+  }
+
+  const inviteLinkPage = (email: string, path: string) =>
+    page(
+      `<h1>Invite for ${escapeHtml(email)}</h1>
+<p>Send this single-use link to them yourself. It is valid for 7 days and replaces any earlier link.</p>
+<p><code>${escapeHtml(base + path)}</code></p><p><a href="/admin/users">Back to Users</a></p>`,
+    );
+
+  server.get("/admin/users", async (req, reply) => {
+    if (!requireAdmin(req, reply)) return;
+    const users = db.prepare("SELECT id, email, is_admin, password_hash IS NOT NULL AS active FROM users ORDER BY id").all();
+    const rows = users
+      .map(
+        (u) => `<li>${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.active ? "" : " — invited"}
+<form method="post" action="/admin/users/${u.id}/invite" style="display:inline"><button>Re-issue Invite</button></form></li>`,
+      )
+      .join("");
+    return reply.type("text/html").send(
+      page(`<h1>Users</h1><ul>${rows}</ul>
+<h2>Create a User</h2>
+<form method="post" action="/admin/users"><input type="email" name="email" required><button>Create</button></form>`),
+    );
+  });
+
+  server.post<{ Body: { email?: string } }>("/admin/users", async (req, reply) => {
+    if (!requireAdmin(req, reply)) return;
+    const email = (req.body?.email ?? "").trim();
+    if (!/^[^@\s]+@[^@\s]+$/.test(email) || email.length > 254) return reply.code(400).send("Invalid email");
+    try {
+      const { invitePath } = createUser(db, email, false, now);
+      return reply.type("text/html").send(inviteLinkPage(email, invitePath));
+    } catch (err) {
+      if (/UNIQUE/.test((err as Error).message)) return reply.code(409).send("A User with that email already exists");
+      throw err;
+    }
+  });
+
+  server.post<{ Params: { id: string } }>("/admin/users/:id/invite", async (req, reply) => {
+    if (!requireAdmin(req, reply)) return;
+    const user = db.prepare("SELECT id, email FROM users WHERE id = ?").get(Number(req.params.id)) as
+      | { id: number; email: string }
+      | undefined;
+    if (!user) return reply.code(404).send("No such User");
+    return reply.type("text/html").send(inviteLinkPage(user.email, issueInvite(db, user.id, now)));
+  });
+}
