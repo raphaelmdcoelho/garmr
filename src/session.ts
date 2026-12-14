@@ -1,0 +1,50 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
+import type { DatabaseSync } from "node:sqlite";
+import { hashToken, newToken } from "./tokens.js";
+
+const COOKIE = "garmr_session";
+const TTL_MS = 8 * 60 * 60 * 1000;
+
+export interface SessionUser {
+  email: string;
+  isAdmin: boolean;
+}
+
+const setCookie = (reply: FastifyReply, value: string, maxAgeSeconds: number) =>
+  reply.header("set-cookie", `${COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`);
+
+function tokenFrom(req: FastifyRequest): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === COOKIE) return v.join("=");
+  }
+}
+
+export function startSession(db: DatabaseSync, reply: FastifyReply, userId: number) {
+  const token = newToken();
+  db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
+    hashToken(token),
+    userId,
+    Date.now() + TTL_MS,
+  );
+  setCookie(reply, token, TTL_MS / 1000);
+}
+
+export function endSession(db: DatabaseSync, req: FastifyRequest, reply: FastifyReply) {
+  const token = tokenFrom(req);
+  if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+  setCookie(reply, "", 0);
+}
+
+/** The signed-in User for this request, or undefined. Reuse this for any route that needs one. */
+export function currentUser(db: DatabaseSync, req: FastifyRequest): SessionUser | undefined {
+  const token = tokenFrom(req);
+  if (!token) return undefined;
+  const row = db
+    .prepare(
+      `SELECT u.email, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`,
+    )
+    .get(hashToken(token), Date.now()) as { email: string; is_admin: number } | undefined;
+  return row && { email: row.email, isAdmin: row.is_admin === 1 };
+}

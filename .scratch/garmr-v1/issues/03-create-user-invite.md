@@ -10,3 +10,8 @@
 - [ ] Redeemed, expired or replaced Invites stop working
 - [ ] Re-issuing an Invite resets the User's credentials
 - [ ] Only Admins can create Users
+
+## Notes
+
+- Redeeming a re-issued Invite for a User who already has a password must replace the old password and delete that User's existing sessions. Ticket 02's redemption only sets the password and ends no sessions.
+- Reuse `currentUser` (`src/session.ts`) to identify the signed-in Admin, and the `createAdmin` Invite logic in `src/admin.ts` (the Invite link format is built there and in `routes.ts`).

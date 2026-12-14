@@ -1,10 +1,8 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
-import { hashToken, newToken } from "./tokens.js";
-
-const SESSION_COOKIE = "garmr_session";
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+import { currentUser, endSession, startSession } from "./session.js";
+import { hashToken } from "./tokens.js";
 
 const inviteForm = `<!doctype html><title>Garmr</title>
 <h1>Set your password</h1>
@@ -15,13 +13,6 @@ const signinForm = `<!doctype html><title>Garmr</title>
 <h1>Sign in</h1>
 <form method="post"><input type="email" name="email" required autofocus>
 <input type="password" name="password" required><button>Sign in</button></form>`;
-
-function readCookie(req: FastifyRequest, name: string): string | undefined {
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name) return v.join("=");
-  }
-}
 
 export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
   server.addContentTypeParser(
@@ -44,6 +35,8 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
   server.post<{ Params: { token: string }; Body: { password?: string } }>(
     "/invite/:token",
     async (req, reply) => {
+      // Check the token first so an unauthenticated caller can't force argon2 work with a fake one.
+      if (!openInvite(req.params.token)) return notFound(reply);
       const password = req.body?.password ?? "";
       if (password.length < MIN_PASSWORD_LENGTH) {
         return reply.code(400).send(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
@@ -82,37 +75,18 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync) {
     const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
     if (!user?.password_hash || !ok) return reply.code(401).send("Invalid email or password");
 
-    const token = newToken();
-    db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
-      hashToken(token),
-      user.id,
-      Date.now() + SESSION_TTL_MS,
-    );
-    reply.header(
-      "set-cookie",
-      `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
-    );
+    startSession(db, reply, user.id);
     return { ok: true };
   });
 
   server.post("/signout", async (req, reply) => {
-    const token = readCookie(req, SESSION_COOKIE);
-    if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
-    reply.header("set-cookie", `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+    endSession(db, req, reply);
     return { ok: true };
   });
 
   server.get("/me", async (req, reply) => {
-    const token = readCookie(req, SESSION_COOKIE);
-    const user = token
-      ? (db
-          .prepare(
-            `SELECT u.email, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.expires_at > ?`,
-          )
-          .get(hashToken(token), Date.now()) as { email: string; is_admin: number } | undefined)
-      : undefined;
+    const user = currentUser(db, req);
     if (!user) return reply.code(401).send({ error: "not signed in" });
-    return { email: user.email, isAdmin: user.is_admin === 1 };
+    return user;
   });
 }

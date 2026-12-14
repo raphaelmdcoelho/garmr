@@ -10,3 +10,8 @@
 - [ ] Audit entries record who did what and when
 - [ ] Create User and re-issue Invite are audited
 - [ ] Audit log viewable by Admins only
+
+## Notes
+
+- Ticket 02 left `POST /signin` and `POST /invite/:token` unthrottled; each runs a 19 MiB argon2 hash. Rate-limit both.
+- `create-admin` (CLI) writes no audit entry yet; audit it too.
