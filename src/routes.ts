@@ -116,7 +116,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
 
   server.post("/signout", async (req, reply) => {
     endSession(db, req, reply);
-    return { ok: true };
+    return reply.redirect("/signin", 303);
   });
 
   server.get("/me", async (req, reply) => {

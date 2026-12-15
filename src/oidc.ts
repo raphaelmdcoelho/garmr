@@ -23,6 +23,15 @@ export async function registerOidc(server: FastifyInstance, db: DatabaseSync, { 
     }),
   );
 
+  // Garmr's own session decides who is signed in: after sign-out (or for a different User) the provider's remembered
+  // login no longer counts, so the next authorization goes through sign-in again.
+  policy.get("login")!.checks.add(
+    new interactionPolicy.Check("garmr_session", "Sign in to Garmr is required", (ctx) => {
+      const user = currentUser(db, ctx.req, now);
+      return !user || String(user.id) !== ctx.oidc.session?.accountId;
+    }),
+  );
+
   const provider = new Provider(issuer, {
     adapter: createAdapter(db, secretKey),
     jwks: loadSigningKeys(db, secretKey),

@@ -4,7 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "../src/app.js";
-import { Browser, PASSWORD, TEST_SECRET_KEY, closeApps, form, registerClient, setAccess, setup, signedInUser } from "./helpers.js";
+import { Browser, PASSWORD, TEST_SECRET_KEY, closeApps, form, setAccess, setup } from "./helpers.js";
+import { REDIRECT_URI, authorize, b64url, claimsOf, exchangeCode, world } from "./oidc-helpers.js";
 
 afterEach(closeApps);
 
@@ -23,19 +24,6 @@ test("discovery advertises only the authorization code flow with S256 PKCE", asy
   expect(doc.code_challenge_methods_supported).toEqual(["S256"]);
   expect(doc.jwks_uri).toBe("https://auth.example.com/oidc/jwks");
 });
-
-const REDIRECT_URI = "https://notes.example.com/callback";
-const b64url = (b: Buffer) => b.toString("base64url");
-const claimsOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString());
-
-/** Registers an app, creates alice (with a password), and optionally grants her Access to it. */
-async function world({ grant }: { grant: boolean }) {
-  const ctx = await setup();
-  const { clientId, secret } = await registerClient(ctx.url, ctx.adminCookie, { name: "Notes", redirect_uris: REDIRECT_URI });
-  await signedInUser(ctx.url, ctx.adminCookie, "alice@example.com"); // User 2, password PASSWORD
-  if (grant) await setAccess(ctx.url, ctx.adminCookie, 2, [1]);
-  return { ...ctx, clientId, secret };
-}
 
 test("the authorization code flow with PKCE works end to end for a User with Access", async () => {
   const w = await world({ grant: true });
@@ -83,29 +71,6 @@ test("the authorization code flow with PKCE works end to end for a User with Acc
   const me = await browser.request("/oidc/me", { headers: { authorization: `Bearer ${tokens.access_token}` } });
   expect(await me.json()).toEqual({ sub: "2", email: "alice@example.com", name: "alice@example.com" });
 });
-
-/** Plays the Client App and the browser up to the redirect back: authorization request, sign-in if asked, redirect URI. */
-async function authorize(w: { url: string; clientId: string }, browser: Browser, overrides: Record<string, string | undefined> = {}) {
-  const verifier = b64url(randomBytes(32));
-  const params = Object.entries({
-    client_id: w.clientId,
-    redirect_uri: REDIRECT_URI,
-    response_type: "code",
-    scope: "openid email profile",
-    state: "st4te",
-    code_challenge: b64url(createHash("sha256").update(verifier).digest()),
-    code_challenge_method: "S256",
-    ...overrides,
-  }).filter((e): e is [string, string] => e[1] !== undefined);
-
-  let step = await browser.follow(`/oidc/auth?${new URLSearchParams(params)}`);
-  const returnTo = step.left ? undefined : /name="return_to" value="([^"]+)"/.exec(await step.res.text())?.[1];
-  if (returnTo) {
-    const signin = await browser.request("/signin", form({ email: "alice@example.com", password: PASSWORD, return_to: returnTo }));
-    step = await browser.follow(signin.headers.get("location")!);
-  }
-  return { ...step, callback: step.left ? new URL(step.left) : undefined, verifier };
-}
 
 test("a User without Access is refused at authorization, and gets no code", async () => {
   const w = await world({ grant: false });
@@ -182,17 +147,6 @@ test("revoking Access before the code is exchanged refuses the exchange", async 
   expect(token.status).toBe(400);
   expect((await token.json()).error).toBe("invalid_grant");
 });
-
-/** The Client App's side of the code exchange: returns the token endpoint's response body. */
-async function exchangeCode(w: { url: string; clientId: string; secret: string }, browser: Browser, callback: URL, verifier: string) {
-  const basic = Buffer.from(`${encodeURIComponent(w.clientId)}:${encodeURIComponent(w.secret)}`).toString("base64");
-  const res = await browser.request("/oidc/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${basic}` },
-    body: new URLSearchParams({ grant_type: "authorization_code", code: callback.searchParams.get("code")!, redirect_uri: REDIRECT_URI, code_verifier: verifier }).toString(),
-  });
-  return res.json();
-}
 
 // Claims the protocol itself puts in an ID Token; everything else is about the User.
 const PROTOCOL_CLAIMS = ["iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "at_hash", "azp", "acr", "amr"];

@@ -19,6 +19,6 @@ export function registerLauncher(server: FastifyInstance, db: DatabaseSync, { no
     return reply
       .header("cache-control", "no-store")
       .type("text/html")
-      .send(`<!doctype html><title>Garmr</title><h1>Your apps</h1>${apps.length ? `<ul>${links}</ul>` : "<p>You don't have access to any apps yet. Ask an admin.</p>"}`);
+      .send(`<!doctype html><title>Garmr</title><h1>Your apps</h1>${apps.length ? `<ul>${links}</ul>` : "<p>You don't have access to any apps yet. Ask an admin.</p>"}<form method="post" action="/signout"><button>Sign out</button></form>`);
   });
 }

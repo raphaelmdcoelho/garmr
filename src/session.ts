@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
+import type { IncomingMessage } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.js";
 import { hashToken, newToken } from "./tokens.js";
@@ -15,7 +16,10 @@ export interface SessionUser {
 const setCookie = (reply: FastifyReply, value: string, maxAgeSeconds: number) =>
   reply.header("set-cookie", `${COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`);
 
-function tokenFrom(req: FastifyRequest): string | undefined {
+/** Anything with request headers: a Fastify request, or the raw one the OIDC provider hands out. */
+type WithHeaders = Pick<IncomingMessage, "headers">;
+
+function tokenFrom(req: WithHeaders): string | undefined {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
     if (k === COOKIE) return v.join("=");
@@ -44,7 +48,7 @@ export function endSessionsFor(db: DatabaseSync, userId: number | bigint) {
 }
 
 /** The signed-in User for this request, or undefined. Reuse this for any route that needs one. */
-export function currentUser(db: DatabaseSync, req: FastifyRequest, now: Clock): SessionUser | undefined {
+export function currentUser(db: DatabaseSync, req: WithHeaders, now: Clock): SessionUser | undefined {
   const token = tokenFrom(req);
   if (!token) return undefined;
   const row = db

@@ -90,7 +90,12 @@ export class Browser {
   /** Follows redirects until a non-redirect response, or a Location outside the public origin (returned as `left`). */
   async follow(target: string, init: RequestInit = {}) {
     for (let hops = 0; hops < 15; hops++) {
-      const res = await this.request(target, init);
+      let res = await this.request(target, init);
+      // The provider sometimes answers with a page whose script submits a form at once; a real browser would.
+      const auto = res.status === 200 ? autoSubmitForm(await res.clone().text()) : undefined;
+      if (auto) {
+        res = await this.request(auto.action, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(auto.fields).toString() });
+      }
       const location = res.headers.get("location");
       if (res.status < 300 || res.status >= 400 || !location) return { res, left: undefined };
       const next = new URL(location, target.startsWith("/") ? this.publicOrigin : target).toString();
@@ -100,4 +105,13 @@ export class Browser {
     }
     throw new Error("too many redirects");
   }
+}
+
+/** The form of a "Submitting Callback" page (what a browser's script would post), if this is one. */
+function autoSubmitForm(html: string) {
+  if (!html.includes("<title>Submitting Callback</title>")) return undefined;
+  const action = /<form[^>]*action="([^"]+)"/.exec(html)?.[1];
+  if (!action) return undefined;
+  const fields = [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!] as [string, string]);
+  return { action, fields };
 }
