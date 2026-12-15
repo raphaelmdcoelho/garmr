@@ -7,6 +7,7 @@ const COOKIE = "garmr_session";
 const TTL_MS = 8 * 60 * 60 * 1000;
 
 export interface SessionUser {
+  id: number;
   email: string;
   isAdmin: boolean;
 }
@@ -48,9 +49,9 @@ export function currentUser(db: DatabaseSync, req: FastifyRequest, now: Clock): 
   if (!token) return undefined;
   const row = db
     .prepare(
-      `SELECT u.email, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
-    .get(hashToken(token), now()) as { email: string; is_admin: number } | undefined;
-  return row && { email: row.email, isAdmin: row.is_admin === 1 };
+    .get(hashToken(token), now()) as { id: number; email: string; is_admin: number } | undefined;
+  return row && { id: row.id, email: row.email, isAdmin: row.is_admin === 1 };
 }

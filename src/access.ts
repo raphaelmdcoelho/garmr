@@ -38,3 +38,9 @@ export function setAccess(db: DatabaseSync, userId: number, clientAppIds: number
 /** The ids of the Client Apps a User may open. */
 export const accessFor = (db: DatabaseSync, userId: number) =>
   new Set(db.prepare("SELECT client_app_id FROM access WHERE user_id = ?").all(userId).map((r) => Number(r.client_app_id)));
+
+/** Like `hasAccess`, but for a Client App's public client_id (what OIDC requests carry). */
+export const hasAccessToClient = (db: DatabaseSync, userId: number, clientId: string) =>
+  db
+    .prepare("SELECT 1 FROM access a JOIN client_apps c ON c.id = a.client_app_id WHERE a.user_id = ? AND c.client_id = ?")
+    .get(userId, clientId) !== undefined;

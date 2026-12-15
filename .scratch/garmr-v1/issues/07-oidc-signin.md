@@ -4,9 +4,21 @@
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Discovery document is served
-- [ ] Code flow with PKCE works end to end against a sample Client App (automated test)
-- [ ] User without Access is refused at authorization
-- [ ] Tokens contain only id, email and name
+- [x] Discovery document is served
+- [x] Code flow with PKCE works end to end against a sample Client App (automated test)
+- [x] User without Access is refused at authorization
+- [x] Tokens contain only id, email and name
+
+## Notes
+
+- Mounted at `/oidc` with `@fastify/middie` (`src/oidc.ts`); issuer is `GARMR_BASE_URL` + `/oidc`. Code flow only, PKCE required (S256 is the library's only method), no refresh tokens, no implicit/hybrid. Access and ID tokens last 15 minutes; the authorization code keeps the library's 1 minute.
+- Claims: `sub` (the User id), `email`, `name`, by scope (`openid`, `email`, `profile`), and also in the ID Token (`conformIdTokenClaims: false`). `name` is `users.name` (new nullable column, no screen to set it yet) or the email.
+- Browser flow: `/oidc/auth` -> `/interaction/:uid` (Garmr route) -> if not signed in, `/signin?return_to=/interaction/:uid` (only `/interaction/<id>` paths are accepted as `return_to`; `POST /signin` then answers 303 instead of JSON) -> login or `access_denied` -> consent is granted automatically.
+- Access is enforced three ways, all live: a login-prompt check re-runs `hasAccessToClient` on every authorization (so a live provider session cannot bypass a revocation), the interaction refuses with `access_denied`, and `findAccount` refuses any token for a revoked User (code exchange, userinfo). `findAccount` must not return undefined during session load: the library then crashes (500) in its consent check.
+- Client secrets are encrypted at rest with the server key `GARMR_SECRET_KEY` (required to start; 32 bytes base64; `docker-compose.yml` refuses to start without it). The ID Token signing key is generated per install, sealed with the same key and kept in `oidc_keys`. Without that, the library falls back to a public development key that anyone could use to forge tokens.
+- `shortcut:` provider state (sessions, grants, codes, access tokens) is held in memory (`src/oidc-adapter.ts`): a restart signs everyone out of the provider and drops in-flight logins. Persist it in SQLite before relying on it. Only `Client` records and the signing key are in the database.
+- `shortcut:` `provider.proxy = true` trusts `X-Forwarded-*` from anyone; fine only behind Caddy.
+- For ticket 10 (logout): the provider keeps its own session (14 days) next to Garmr's (8 hours). Signing out of Garmr does not end the provider session, and a Client App can still get codes silently while it lasts. Logout must end both.
+- Not tested: signature verification of the ID Token (tests decode it), a real third-party OIDC client library, the Docker/Caddy path.

@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       GARMR_BASE_URL: https://${GARMR_DOMAIN:-localhost}
+      GARMR_SECRET_KEY: ${GARMR_SECRET_KEY:?set GARMR_SECRET_KEY in .env (openssl rand -base64 32)}
     volumes:
       - garmr-data:/data
   caddy:

@@ -1,0 +1,80 @@
+import middie from "@fastify/middie";
+import type { FastifyInstance } from "fastify";
+import type { DatabaseSync } from "node:sqlite";
+import Provider, { interactionPolicy } from "oidc-provider";
+import { hasAccessToClient } from "./access.js";
+import { createAdapter } from "./oidc-adapter.js";
+import { loadSigningKeys } from "./oidc-keys.js";
+import type { RouteOptions } from "./routes.js";
+import { currentUser } from "./session.js";
+
+const TOKEN_TTL_SECONDS = 15 * 60;
+
+/** Mounts node-oidc-provider at /oidc: authorization code flow with PKCE (S256) only, identity claims only. */
+export async function registerOidc(server: FastifyInstance, db: DatabaseSync, { baseUrl, now, secretKey }: RouteOptions) {
+  const issuer = `${baseUrl.replace(/\/$/, "")}/oidc`;
+  // Re-check Access on every authorization, so a revoked User is sent through the interaction (and refused there)
+  // even when the provider still holds a session for them.
+  const policy = interactionPolicy.base();
+  policy.get("login")!.checks.add(
+    new interactionPolicy.Check("access_revoked", "Access to this app must be checked", (ctx) => {
+      const accountId = ctx.oidc.session?.accountId;
+      return accountId !== undefined && !hasAccessToClient(db, Number(accountId), ctx.oidc.client!.clientId);
+    }),
+  );
+
+  const provider = new Provider(issuer, {
+    adapter: createAdapter(db, secretKey),
+    jwks: loadSigningKeys(db, secretKey),
+    responseTypes: ["code"],
+    pkce: { required: () => true }, // S256 is the only method this library supports
+    features: { devInteractions: { enabled: false } },
+    scopes: ["openid", "email", "profile"],
+    claims: { acr: null, auth_time: null, iss: null, sid: null, openid: ["sub"], email: ["email"], profile: ["name"] },
+    conformIdTokenClaims: false, // put email and name in the ID Token, not only in userinfo
+    issueRefreshToken: async () => false,
+    interactions: { policy },
+    ttl: { AccessToken: TOKEN_TTL_SECONDS, IdToken: TOKEN_TTL_SECONDS },
+    // Called with the token for every code exchange and userinfo call, so a revoked Access stops working at once.
+    async findAccount(ctx, sub, token) {
+      const user = db.prepare("SELECT id, email, name FROM users WHERE id = ?").get(Number(sub)) as
+        | { id: number; email: string; name: string | null }
+        | undefined;
+      const clientId = token?.clientId ?? ctx.oidc?.client?.clientId;
+      if (!user || (token && clientId && !hasAccessToClient(db, user.id, clientId))) return undefined;
+      return { accountId: sub, claims: async () => ({ sub, email: user.email, name: user.name ?? user.email }) };
+    },
+  });
+  // shortcut: trusts X-Forwarded-* from anyone, so URLs follow the proxy's host; fine while Garmr is only reachable
+  // through Caddy (same assumption as trustProxy in main.ts), revisit before exposing it directly.
+  provider.proxy = true;
+
+  // Middleware runs before Fastify parses the body, so the provider reads the raw request itself.
+  await server.register(middie);
+  server.use("/oidc", provider.callback());
+
+  // Where the provider sends the browser to log in or consent; Garmr's own session decides who is signed in.
+  server.get<{ Params: { uid: string } }>("/interaction/:uid", async (req, reply) => {
+    const details = await provider.interactionDetails(req.raw, reply.raw);
+    const user = currentUser(db, req, now);
+    if (!user) return reply.redirect(`/signin?return_to=${encodeURIComponent(`/interaction/${req.params.uid}`)}`, 303);
+
+    const clientId = String(details.params.client_id);
+    let result;
+    if (details.prompt.name === "login") {
+      result = hasAccessToClient(db, user.id, clientId)
+        ? { login: { accountId: String(user.id) } }
+        : { error: "access_denied", error_description: "You do not have access to this app" };
+    } else {
+      // Your own apps: consent is implied, so grant whatever the app asked for.
+      const grant = details.grantId
+        ? (await provider.Grant.find(details.grantId))!
+        : new provider.Grant({ accountId: details.session!.accountId, clientId });
+      const missing = details.prompt.details.missingOIDCScope as string[] | undefined;
+      if (missing) grant.addOIDCScope(missing.join(" "));
+      result = { consent: { grantId: await grant.save() } };
+    }
+    reply.hijack();
+    await provider.interactionFinished(req.raw, reply.raw, result, { mergeWithLastSubmission: false });
+  });
+}

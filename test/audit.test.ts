@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { startApp, type RunningApp } from "../src/app.js";
 import { createAdmin } from "../src/admin.js";
 import { openDatabase } from "../src/db.js";
-import { cookieOf, form } from "./helpers.js";
+import { TEST_SECRET_KEY, cookieOf, form } from "./helpers.js";
 
 const PASSWORD = "correct horse battery";
 let app: RunningApp | undefined;
@@ -19,7 +19,7 @@ async function setup() {
   const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
   const { db } = openDatabase(dbPath);
   const invite = createAdmin(db, "admin@example.com", () => clock.now);
-  app = await startApp({ dbPath, port: 0, baseUrl: "https://auth.example.com", now: () => clock.now });
+  app = await startApp({ secretKey: TEST_SECRET_KEY, dbPath, port: 0, baseUrl: "https://auth.example.com", now: () => clock.now });
   const url = app.url;
   await fetch(url + invite, form({ password: PASSWORD }));
   const cookie = cookieOf(await fetch(`${url}/signin`, form({ email: "admin@example.com", password: PASSWORD })));

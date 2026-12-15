@@ -1,38 +1,9 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { startApp, type RunningApp } from "../src/app.js";
-import { createAdmin } from "../src/admin.js";
 import { hasAccess } from "../src/access.js";
 import { openDatabase } from "../src/db.js";
-import { cookieOf, form } from "./helpers.js";
+import { PASSWORD, closeApps, cookieOf, createUser, form, inviteLinkIn, registerClient, setAccess, setup, signedInUser } from "./helpers.js";
 
-const PASSWORD = "correct horse battery";
-let app: RunningApp | undefined;
-afterEach(async () => {
-  await app?.close();
-  app = undefined;
-});
-
-/** Starts Garmr with one signed-in Admin. `clock` lets a test move time. */
-async function setup(clock = { now: Date.now() }) {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
-  const { db } = openDatabase(dbPath);
-  const adminInvite = createAdmin(db, "admin@example.com", () => clock.now);
-  app = await startApp({ dbPath, port: 0, baseUrl: "https://auth.example.com", now: () => clock.now });
-  const url = app.url;
-  await fetch(url + adminInvite, form({ password: PASSWORD }));
-  const adminCookie = cookieOf(await fetch(`${url}/signin`, form({ email: "admin@example.com", password: PASSWORD })));
-  return { url, adminCookie, clock, dbPath };
-}
-
-const inviteLinkIn = (html: string) => /https:\/\/auth\.example\.com(\/invite\/[\w-]+)/.exec(html)?.[1] ?? "";
-
-async function createUser(url: string, cookie: string, email: string) {
-  const res = await fetch(`${url}/admin/users`, { ...form({ email }), headers: { ...form({ email }).headers, cookie } });
-  return { res, link: inviteLinkIn(await res.text()) };
-}
+afterEach(closeApps);
 
 test("an Admin creates a User; the User redeems the Invite and signs in as a plain User", async () => {
   const { url, adminCookie } = await setup();
@@ -48,12 +19,6 @@ test("an Admin creates a User; the User redeems the Invite and signs in as a pla
   const me = await fetch(`${url}/me`, { headers: { cookie: cookieOf(signin) } });
   expect(await me.json()).toMatchObject({ email: "alice@example.com", isAdmin: false });
 });
-
-async function signedInUser(url: string, adminCookie: string, email: string) {
-  const { link } = await createUser(url, adminCookie, email);
-  await fetch(url + link, form({ password: PASSWORD }));
-  return cookieOf(await fetch(`${url}/signin`, form({ email, password: PASSWORD })));
-}
 
 test("only a signed-in Admin can use the admin screens", async () => {
   const { url, adminCookie } = await setup();
@@ -141,13 +106,7 @@ test("admin POSTs from another origin are refused, and Invite pages are not cach
   expect(ok.headers.get("cache-control")).toBe("no-store");
 });
 
-async function registerClient(url: string, cookie: string, data: Record<string, string>) {
-  const res = await fetch(`${url}/admin/clients`, { ...form(data), headers: { ...form(data).headers, cookie } });
-  const html = await res.text();
-  return { res, html, secret: /<code id="client-secret">([^<]+)<\/code>/.exec(html)?.[1] ?? "" };
-}
-
-test("registering a Client App shows its secret once, stores only a hash, and is audited", async () => {
+test("registering a Client App shows its secret once, stores it only encrypted, and is audited", async () => {
   const { url, adminCookie, dbPath } = await setup();
 
   const { res, secret } = await registerClient(url, adminCookie, {
@@ -192,7 +151,7 @@ test("an Admin edits and deletes a Client App, keeping its secret on edit, and b
   await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" });
   const post = (path: string, data: Record<string, string> = {}) =>
     fetch(url + path, { ...form(data), headers: { ...form(data).headers, cookie: adminCookie } });
-  const hashes = () => JSON.stringify(openDatabase(dbPath).db.prepare("SELECT secret_hash FROM client_apps").all());
+  const hashes = () => JSON.stringify(openDatabase(dbPath).db.prepare("SELECT secret_enc FROM client_apps").all());
   const before = hashes();
 
   expect((await post("/admin/clients/1", { name: "Notes 2", redirect_uris: "https://notes.example.com/new" })).status).toBe(200);
@@ -212,16 +171,6 @@ test("an Admin edits and deletes a Client App, keeping its secret on edit, and b
   expect(audit).toContain("client.update");
   expect(audit).toContain("client.delete");
 });
-
-/** Sets which Client Apps (by row id) a User may open, as the Access form does. */
-const setAccess = (url: string, cookie: string, userId: number, clientIds: number[]) => {
-  const body = new URLSearchParams(clientIds.map((id) => [`app_${id}`, "on"])).toString();
-  return fetch(`${url}/admin/users/${userId}/access`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", cookie },
-    body,
-  });
-};
 
 test("a User has no Access by default; an Admin grants and revokes it, effective immediately", async () => {
   const { url, adminCookie, dbPath } = await setup();

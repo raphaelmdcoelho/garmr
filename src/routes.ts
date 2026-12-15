@@ -10,6 +10,8 @@ import { hashToken } from "./tokens.js";
 export interface RouteOptions {
   now: Clock;
   baseUrl: string;
+  /** Server key for secrets kept at rest (Client App secrets). */
+  secretKey: Buffer;
 }
 
 const inviteForm = `<!doctype html><title>Garmr</title>
@@ -17,10 +19,15 @@ const inviteForm = `<!doctype html><title>Garmr</title>
 <form method="post"><input type="password" name="password" minlength="${MIN_PASSWORD_LENGTH}" required autofocus>
 <button>Set password</button></form>`;
 
-const signinForm = `<!doctype html><title>Garmr</title>
+const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Only paths into the OIDC interaction may follow a sign-in; anything else (another site, another page) is ignored. */
+const safeReturnTo = (value: unknown) => (typeof value === "string" && /^\/interaction\/[\w-]+$/.test(value) ? value : undefined);
+
+const signinForm = (returnTo?: string) => `<!doctype html><title>Garmr</title>
 <h1>Sign in</h1>
 <form method="post"><input type="email" name="email" required autofocus>
-<input type="password" name="password" required><button>Sign in</button></form>`;
+<input type="password" name="password" required>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<button>Sign in</button></form>`;
 
 export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now }: RouteOptions) {
   server.addContentTypeParser(
@@ -83,9 +90,11 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
     },
   );
 
-  server.get("/signin", async (_req, reply) => reply.type("text/html").send(signinForm));
+  server.get<{ Querystring: { return_to?: string } }>("/signin", async (req, reply) =>
+    reply.type("text/html").send(signinForm(safeReturnTo(req.query.return_to))),
+  );
 
-  server.post<{ Body: { email?: string; password?: string } }>("/signin", async (req, reply) => {
+  server.post<{ Body: { email?: string; password?: string; return_to?: string } }>("/signin", async (req, reply) => {
     const { email = "", password = "" } = req.body ?? {};
     const emailKey = email.trim().toLowerCase().slice(0, 254);
     const blocked = Math.max(signinByEmail.blockedFor(emailKey), signinByIp.blockedFor(req.ip));
@@ -101,7 +110,8 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
     signinByEmail.reset(emailKey);
     signinByIp.release(req.ip);
     startSession(db, reply, user.id, now);
-    return { ok: true };
+    const returnTo = safeReturnTo(req.body?.return_to);
+    return returnTo ? reply.redirect(returnTo, 303) : { ok: true };
   });
 
   server.post("/signout", async (req, reply) => {

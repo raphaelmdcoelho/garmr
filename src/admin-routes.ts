@@ -32,7 +32,7 @@ function parseClientForm(body: { name?: string; redirect_uris?: string } | undef
 const page = (body: string) => `<!doctype html><title>Garmr admin</title>${body}`;
 
 /** Every route registered here is Admin-only, same-origin for writes, and never cached. */
-export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, { now, baseUrl }: RouteOptions) {
+export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, { now, baseUrl, secretKey }: RouteOptions) {
   const base = baseUrl.replace(/\/$/, "");
   const ownOrigin = new URL(base).origin;
 
@@ -111,7 +111,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const form = parseClientForm(req.body);
       if (typeof form === "string") return reply.code(400).send(form);
       const { name, uris } = form;
-      const { clientId, secret } = createClient(db, name, uris, actor(req), now);
+      const { clientId, secret } = createClient(db, name, uris, actor(req), secretKey, now);
       return reply.type("text/html").send(
         page(`<h1>${escapeHtml(name)} registered</h1>
 <p>Client ID: <code>${escapeHtml(clientId)}</code></p>

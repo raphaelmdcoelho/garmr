@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { recordAudit } from "./audit.js";
 import type { Clock } from "./clock.js";
 import { transaction } from "./db.js";
-import { hashToken, newToken } from "./tokens.js";
+import { seal } from "./secret-box.js";
+import { newToken } from "./tokens.js";
 
 export interface ClientApp {
   id: number;
@@ -11,15 +12,15 @@ export interface ClientApp {
   redirectUris: string[];
 }
 
-/** Registers a Client App and audits it. The secret is returned here once; only its hash is stored. */
-export function createClient(db: DatabaseSync, name: string, redirectUris: string[], actor: string, now: Clock = Date.now) {
+/** Registers a Client App and audits it. The secret is returned here once; it is stored encrypted with the server key. */
+export function createClient(db: DatabaseSync, name: string, redirectUris: string[], actor: string, secretKey: Buffer, now: Clock = Date.now) {
   const clientId = newToken();
   const secret = newToken();
   transaction(db, () => {
-    db.prepare("INSERT INTO client_apps (client_id, name, secret_hash, redirect_uris, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    db.prepare("INSERT INTO client_apps (client_id, name, secret_enc, redirect_uris, created_at) VALUES (?, ?, ?, ?, ?)").run(
       clientId,
       name,
-      hashToken(secret),
+      seal(secretKey, secret),
       JSON.stringify(redirectUris),
       now(),
     );

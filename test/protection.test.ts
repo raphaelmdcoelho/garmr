@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { startApp, type RunningApp } from "../src/app.js";
 import { createAdmin } from "../src/admin.js";
 import { openDatabase } from "../src/db.js";
-import { form } from "./helpers.js";
+import { TEST_SECRET_KEY, form } from "./helpers.js";
 
 const PASSWORD = "correct horse battery";
 const MINUTE = 60_000;
@@ -21,7 +21,7 @@ async function setup() {
   const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
   const { db } = openDatabase(dbPath);
   const invite = createAdmin(db, "admin@example.com", () => clock.now);
-  app = await startApp({ dbPath, port: 0, trustProxy: true, now: () => clock.now });
+  app = await startApp({ secretKey: TEST_SECRET_KEY, dbPath, port: 0, trustProxy: true, now: () => clock.now });
   const url = app.url;
   await fetch(url + invite, form({ password: PASSWORD }));
 
@@ -93,7 +93,7 @@ test("a valid Invite still works from an IP that is blocked for bad tokens", asy
   const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
   const { db } = openDatabase(dbPath);
   const invite = createAdmin(db, "admin@example.com", () => clock.now);
-  app = await startApp({ dbPath, port: 0, trustProxy: true, now: () => clock.now });
+  app = await startApp({ secretKey: TEST_SECRET_KEY, dbPath, port: 0, trustProxy: true, now: () => clock.now });
   const headers = { "x-forwarded-for": "198.51.100.7" };
 
   for (let i = 0; i < 20; i++) await fetch(`${app.url}/invite/not-a-real-token`, { headers });

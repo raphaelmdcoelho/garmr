@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { startApp, type RunningApp } from "../src/app.js";
 import { openDatabase } from "../src/db.js";
 import { createAdmin } from "../src/admin.js";
-import { cookieOf, form } from "./helpers.js";
+import { TEST_SECRET_KEY, cookieOf, form } from "./helpers.js";
 
 let app: RunningApp | undefined;
 afterEach(async () => {
@@ -17,7 +17,7 @@ async function setup(email = "admin@example.com") {
   const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
   const { db } = openDatabase(dbPath);
   const invitePath = createAdmin(db, email);
-  app = await startApp({ dbPath, port: 0 });
+  app = await startApp({ secretKey: TEST_SECRET_KEY, dbPath, port: 0 });
   return { db, invitePath, url: app.url };
 }
 
