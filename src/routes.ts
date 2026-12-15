@@ -22,12 +22,36 @@ const inviteForm = `<!doctype html><title>Garmr</title>
 const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Only the Launcher and the OIDC interaction may follow a sign-in; anything else (another site, another page) is ignored. */
-const safeReturnTo = (value: unknown) => (typeof value === "string" && /^(\/|\/interaction\/[\w-]+)$/.test(value) ? value : undefined);
+export const safeReturnTo = (value: unknown) => (typeof value === "string" && /^(\/|\/interaction\/[\w-]+)$/.test(value) ? value : undefined);
 
 const signinForm = (returnTo?: string) => `<!doctype html><title>Garmr</title>
 <h1>Sign in</h1>
 <form method="post"><input type="email" name="email" required autofocus>
-<input type="password" name="password" required>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<button>Sign in</button></form>`;
+<input type="password" name="password" required>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<button>Sign in</button></form>
+<p><button id="passkey" type="button">Sign in with a passkey</button> <span id="msg"></span></p>
+<script src="/assets/webauthn.js"></script>
+<script>
+document.getElementById("passkey").onclick = async () => {
+  const msg = document.getElementById("msg");
+  try {
+    const optionsJSON = await (await fetch("/signin/passkey/options", { method: "POST" })).json();
+    const response = await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON });
+    const returnTo = document.querySelector("[name=return_to]");
+    const res = await fetch("/signin/passkey", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ response, return_to: returnTo ? returnTo.value : undefined }),
+    });
+    if (res.ok) location.href = (await res.json()).redirect || "/";
+    else msg.textContent = res.status === 429 ? "Too many attempts, try again later." : "Passkey sign-in failed.";
+  } catch (err) {
+    msg.textContent = "Passkey sign-in was cancelled or is not supported here.";
+  }
+};
+</script>`;
+
+export const tooMany = (reply: FastifyReply, ms: number) =>
+  reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");
 
 export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now }: RouteOptions) {
   server.addContentTypeParser(
@@ -40,8 +64,6 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
   // acceptable for a handful of Users, revisit (e.g. per email+IP) if Garmr gains many.
   const signinByEmail = new FailureLimiter(MAX_FAILURES_PER_EMAIL, FAIL_WINDOW_MS, now);
   const signinByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
-  const tooMany = (reply: FastifyReply, ms: number) =>
-    reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");
 
   const inviteByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
   /** A bad or expired Invite token counts against the caller's IP; past the limit the answer is 429. Valid tokens are never throttled. */
@@ -83,6 +105,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
         const userId = consumed.user_id as number;
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
         endSessionsFor(db, userId);
+        db.prepare("DELETE FROM passkeys WHERE user_id = ?").run(userId); // a reset replaces every credential, not just the password
         return true;
       });
       if (!redeemed) return notFound(req, reply);

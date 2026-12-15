@@ -15,6 +15,8 @@
   },
   "dependencies": {
     "@fastify/middie": "^9.4.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "fastify": "^5.12.9",
     "oidc-provider": "^9.16.1"
   },

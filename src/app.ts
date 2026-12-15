@@ -4,6 +4,7 @@ import type { Clock } from "./clock.js";
 import { openDatabase } from "./db.js";
 import { registerAdminRoutes } from "./admin-routes.js";
 import { parseSecretKey } from "./secret-box.js";
+import { registerPasskeyRoutes } from "./passkey-routes.js";
 import { registerLauncher } from "./launcher.js";
 import { registerOidc } from "./oidc.js";
 import { registerRoutes } from "./routes.js";
@@ -32,9 +33,15 @@ export interface RunningApp {
 export async function startApp(opts: StartOptions): Promise<RunningApp> {
   const { db, schemaVersion } = openDatabase(opts.dbPath);
   const server = Fastify({ trustProxy: opts.trustProxy ? (_address: string, hop: number) => hop < 1 : false });
-  const routeOptions = { now: opts.now ?? Date.now, baseUrl: opts.baseUrl ?? "http://localhost:3000", secretKey: parseSecretKey(opts.secretKey) };
+  const now = opts.now ?? Date.now;
+  const routeOptions = {
+    now,
+    baseUrl: opts.baseUrl ?? "http://localhost:3000",
+    secretKey: parseSecretKey(opts.secretKey),
+  };
   registerRoutes(server, db, routeOptions);
   registerAdminRoutes(server, db, routeOptions);
+  registerPasskeyRoutes(server, db, routeOptions);
   registerLauncher(server, db, routeOptions);
   await registerOidc(server, db, routeOptions);
   server.get("/health", async () => ({ status: "ok", schemaVersion }));
