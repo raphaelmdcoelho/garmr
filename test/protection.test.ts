@@ -76,3 +76,30 @@ test("repeated bad Invite tokens from one IP are throttled", async () => {
   expect((await probe("198.51.100.7")).status).toBe(429);
   expect((await probe("203.0.113.9")).status).toBe(404);
 });
+
+test("a burst of parallel sign-in attempts cannot beat the limit", async () => {
+  const { signin } = await setup();
+
+  const statuses = (await Promise.all(Array.from({ length: 10 }, () => signin("admin@example.com", "wrong password!!")))).map(
+    (r) => r.status,
+  );
+
+  expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+  expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+});
+
+test("a valid Invite still works from an IP that is blocked for bad tokens", async () => {
+  const clock = { now: Date.now() };
+  const dbPath = join(mkdtempSync(join(tmpdir(), "garmr-")), "garmr.db");
+  const { db } = openDatabase(dbPath);
+  const invite = createAdmin(db, "admin@example.com", () => clock.now);
+  app = await startApp({ dbPath, port: 0, trustProxy: true, now: () => clock.now });
+  const headers = { "x-forwarded-for": "198.51.100.7" };
+
+  for (let i = 0; i < 20; i++) await fetch(`${app.url}/invite/not-a-real-token`, { headers });
+  expect((await fetch(`${app.url}/invite/not-a-real-token`, { headers })).status).toBe(429);
+
+  const f = form({ password: PASSWORD });
+  const redeem = await fetch(app.url + invite, { ...f, headers: { ...f.headers, ...headers } });
+  expect(redeem.status).toBe(200);
+});

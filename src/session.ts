@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import type { Clock } from "./admin.js";
+import type { Clock } from "./clock.js";
 import { hashToken, newToken } from "./tokens.js";
 
 const COOKIE = "garmr_session";

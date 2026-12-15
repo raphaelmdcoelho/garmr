@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import { createUser, issueInvite } from "./admin.js";
-import { latestAudit, recordAudit } from "./audit.js";
-import { transaction } from "./db.js";
+import { createUser, reissueInvite } from "./admin.js";
+import { latestAudit } from "./audit.js";
 import type { RouteOptions } from "./routes.js";
 import { currentUser } from "./session.js";
 
@@ -58,11 +57,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const email = (req.body?.email ?? "").trim();
       if (!/^[^@\s]+@[^@\s]+$/.test(email) || email.length > 254) return reply.code(400).send("Invalid email");
       try {
-        const { invitePath } = transaction(db, () => {
-          const created = createUser(db, email, false, now);
-          recordAudit(db, now, actor(req), "user.create", email);
-          return created;
-        });
+        const { invitePath } = createUser(db, email, false, actor(req), now);
         return reply.type("text/html").send(inviteLinkPage(email, invitePath));
       } catch (err) {
         if (/UNIQUE/.test((err as Error).message)) return reply.code(409).send("A User with that email already exists");
@@ -71,15 +66,9 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
     });
 
     admin.post<{ Params: { id: string } }>("/admin/users/:id/invite", async (req, reply) => {
-      const user = db.prepare("SELECT id, email FROM users WHERE id = ?").get(Number(req.params.id)) as
-        | { id: number; email: string }
-        | undefined;
-      if (!user) return reply.code(404).send("No such User");
-      const path = transaction(db, () => {
-        recordAudit(db, now, actor(req), "invite.reissue", user.email);
-        return issueInvite(db, user.id, now);
-      });
-      return reply.type("text/html").send(inviteLinkPage(user.email, path));
+      const invite = reissueInvite(db, Number(req.params.id), actor(req), now);
+      if (!invite) return reply.code(404).send("No such User");
+      return reply.type("text/html").send(inviteLinkPage(invite.email, invite.invitePath));
     });
 
     admin.get("/admin/audit", async (_req, reply) => {

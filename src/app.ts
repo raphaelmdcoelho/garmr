@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import type { Clock } from "./admin.js";
+import type { Clock } from "./clock.js";
 import { openDatabase } from "./db.js";
 import { registerAdminRoutes } from "./admin-routes.js";
 import { registerRoutes } from "./routes.js";

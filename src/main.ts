@@ -12,7 +12,9 @@ mkdirSync(dirname(dbPath), { recursive: true });
 const app = await startApp({
   dbPath,
   baseUrl: process.env.GARMR_BASE_URL,
-  trustProxy: true, // Garmr is only reachable through Caddy, which sets X-Forwarded-For itself
+  // shortcut: trusts one proxy hop and assumes Garmr is only reachable through Caddy (which sets X-Forwarded-For);
+  // make it configurable before exposing Garmr any other way.
+  trustProxy: true,
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? "0.0.0.0",
 });

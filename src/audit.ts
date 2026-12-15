@@ -1,15 +1,17 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Clock } from "./admin.js";
+import type { Clock } from "./clock.js";
+
+export type AuditAction = "user.create" | "admin.create" | "invite.reissue";
 
 export interface AuditEntry {
   at: number;
   actor: string;
-  action: string;
+  action: AuditAction;
   target: string | null;
 }
 
 /** Appends an entry. Call it inside the same transaction as the action it records. */
-export function recordAudit(db: DatabaseSync, now: Clock, actor: string, action: string, target: string | null) {
+export function recordAudit(db: DatabaseSync, now: Clock, actor: string, action: AuditAction, target: string | null) {
   db.prepare("INSERT INTO audit_log (at, actor, action, target) VALUES (?, ?, ?, ?)").run(now(), actor, action, target);
 }
 

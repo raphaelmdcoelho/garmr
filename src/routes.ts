@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import type { Clock } from "./admin.js";
+import type { Clock } from "./clock.js";
 import { transaction } from "./db.js";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
 import { currentUser, endSession, endSessionsFor, startSession } from "./session.js";
@@ -29,26 +29,25 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
     (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))),
   );
 
+  // shortcut: the email limit lets anyone lock a real User out for 15 minutes by failing sign-ins for their address;
+  // acceptable for a handful of Users, revisit (e.g. per email+IP) if Garmr gains many.
   const signinByEmail = new FailureLimiter(MAX_FAILURES_PER_EMAIL, FAIL_WINDOW_MS, now);
   const signinByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
   const tooMany = (reply: FastifyReply, ms: number) =>
     reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");
 
   const inviteByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
-  /** Counts a bad or expired Invite token against the caller's IP, then answers 404. */
+  /** A bad or expired Invite token counts against the caller's IP; past the limit the answer is 429. Valid tokens are never throttled. */
   const notFound = (req: FastifyRequest, reply: FastifyReply) => {
-    inviteByIp.recordFailure(req.ip);
+    const blocked = inviteByIp.blockedFor(req.ip);
+    if (blocked) return tooMany(reply, blocked);
+    inviteByIp.record(req.ip);
     return reply.code(404).type("text/html").send("Invite not found");
   };
   const openInvite = (token: string) =>
     db
       .prepare("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
       .get(hashToken(token), now());
-
-  server.addHook("onRequest", async (req, reply) => {
-    const blocked = req.url.startsWith("/invite/") ? inviteByIp.blockedFor(req.ip) : 0;
-    if (blocked) return tooMany(reply, blocked);
-  });
 
   server.get<{ Params: { token: string } }>("/invite/:token", async (req, reply) => {
     if (!openInvite(req.params.token)) return notFound(req, reply);
@@ -88,19 +87,19 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
 
   server.post<{ Body: { email?: string; password?: string } }>("/signin", async (req, reply) => {
     const { email = "", password = "" } = req.body ?? {};
-    const emailKey = email.trim().toLowerCase();
+    const emailKey = email.trim().toLowerCase().slice(0, 254);
     const blocked = Math.max(signinByEmail.blockedFor(emailKey), signinByIp.blockedFor(req.ip));
     if (blocked) return tooMany(reply, blocked);
+    // Count the attempt now, before argon2's await, so a burst of parallel requests can't all pass the check.
+    signinByEmail.record(emailKey);
+    signinByIp.record(req.ip);
     const user = db
       .prepare("SELECT id, password_hash FROM users WHERE email = ?")
       .get(email) as { id: number; password_hash: string | null } | undefined;
     const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
-    if (!user?.password_hash || !ok) {
-      signinByEmail.recordFailure(emailKey);
-      signinByIp.recordFailure(req.ip);
-      return reply.code(401).send("Invalid email or password");
-    }
+    if (!user?.password_hash || !ok) return reply.code(401).send("Invalid email or password");
     signinByEmail.reset(emailKey);
+    signinByIp.release(req.ip);
     startSession(db, reply, user.id, now);
     return { ok: true };
   });
