@@ -23,7 +23,7 @@ async function setup(clock = { now: Date.now() }) {
   const url = app.url;
   await fetch(url + adminInvite, form({ password: PASSWORD }));
   const adminCookie = cookieOf(await fetch(`${url}/signin`, form({ email: "admin@example.com", password: PASSWORD })));
-  return { url, adminCookie, clock };
+  return { url, adminCookie, clock, dbPath };
 }
 
 const inviteLinkIn = (html: string) => /https:\/\/auth\.example\.com(\/invite\/[\w-]+)/.exec(html)?.[1] ?? "";
@@ -63,10 +63,12 @@ test("only a signed-in Admin can use the admin screens", async () => {
       fetch(`${url}/admin/users`, { headers: cookie ? { cookie } : {} }),
       fetch(`${url}/admin/users`, { ...form({ email: "x@example.com" }), headers: { ...form({}).headers, ...(cookie ? { cookie } : {}) } }),
       fetch(`${url}/admin/users/1/invite`, { method: "POST", headers: cookie ? { cookie } : {} }),
+      fetch(`${url}/admin/clients`, { headers: cookie ? { cookie } : {} }),
+      fetch(`${url}/admin/clients`, { ...form({ name: "X", redirect_uris: "https://x.example.com/cb" }), headers: { ...form({}).headers, ...(cookie ? { cookie } : {}) } }),
     ]);
 
-  expect((await attempts()).map((r) => r.status)).toEqual([401, 401, 401]);
-  expect((await attempts(userCookie)).map((r) => r.status)).toEqual([403, 403, 403]);
+  expect((await attempts()).map((r) => r.status)).toEqual([401, 401, 401, 401, 401]);
+  expect((await attempts(userCookie)).map((r) => r.status)).toEqual([403, 403, 403, 403, 403]);
   expect((await fetch(`${url}/admin/users`, { headers: { cookie: adminCookie } })).status).toBe(200);
   expect(await (await fetch(`${url}/admin/users`, { headers: { cookie: adminCookie } })).text()).toContain("bob@example.com");
 });
@@ -134,4 +136,76 @@ test("admin POSTs from another origin are refused, and Invite pages are not cach
   const ok = await post("https://auth.example.com");
   expect(ok.status).toBe(200);
   expect(ok.headers.get("cache-control")).toBe("no-store");
+});
+
+async function registerClient(url: string, cookie: string, data: Record<string, string>) {
+  const res = await fetch(`${url}/admin/clients`, { ...form(data), headers: { ...form(data).headers, cookie } });
+  const html = await res.text();
+  return { res, html, secret: /<code id="client-secret">([^<]+)<\/code>/.exec(html)?.[1] ?? "" };
+}
+
+test("registering a Client App shows its secret once, stores only a hash, and is audited", async () => {
+  const { url, adminCookie, dbPath } = await setup();
+
+  const { res, secret } = await registerClient(url, adminCookie, {
+    name: "Notes",
+    redirect_uris: "https://notes.example.com/callback",
+  });
+
+  expect(res.status).toBe(200);
+  expect(secret.length).toBeGreaterThanOrEqual(32);
+
+  const { db } = openDatabase(dbPath);
+  expect(JSON.stringify(db.prepare("SELECT * FROM client_apps").all())).not.toContain(secret);
+
+  const list = await (await fetch(`${url}/admin/clients`, { headers: { cookie: adminCookie } })).text();
+  expect(list).toContain("Notes");
+  expect(list).not.toContain(secret);
+
+  const audit = await (await fetch(`${url}/admin/audit`, { headers: { cookie: adminCookie } })).text();
+  expect(audit).toContain("client.create");
+  expect(audit).toContain("Notes");
+});
+
+test("a Client App needs a name and valid redirect URLs", async () => {
+  const { url, adminCookie } = await setup();
+  const status = async (name: string, redirect_uris: string) =>
+    (await registerClient(url, adminCookie, { name, redirect_uris })).res.status;
+
+  expect(await status("", "https://a.example.com/cb")).toBe(400);
+  expect(await status("A", "")).toBe(400);
+  expect(await status("A", "/relative")).toBe(400);
+  expect(await status("A", "javascript:alert(1)")).toBe(400);
+  expect(await status("A", "http://a.example.com/cb")).toBe(400);
+  expect(await status("A", "https://a.example.com/cb#frag")).toBe(400);
+  expect(await status("A", "https://a.example.com/cb\nnot a url")).toBe(400);
+
+  expect(await status("A", "https://a.example.com/cb\nhttps://a.example.com/other")).toBe(200);
+  expect(await status("B", "http://localhost:3000/cb")).toBe(200);
+});
+
+test("an Admin edits and deletes a Client App, keeping its secret on edit, and both are audited", async () => {
+  const { url, adminCookie, dbPath } = await setup();
+  await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" });
+  const post = (path: string, data: Record<string, string> = {}) =>
+    fetch(url + path, { ...form(data), headers: { ...form(data).headers, cookie: adminCookie } });
+  const hashes = () => JSON.stringify(openDatabase(dbPath).db.prepare("SELECT secret_hash FROM client_apps").all());
+  const before = hashes();
+
+  expect((await post("/admin/clients/1", { name: "Notes 2", redirect_uris: "https://notes.example.com/new" })).status).toBe(200);
+  expect((await post("/admin/clients/1", { name: "Bad", redirect_uris: "http://evil.example.net" })).status).toBe(400);
+  expect((await post("/admin/clients/99", { name: "X", redirect_uris: "https://x.example.com/cb" })).status).toBe(404);
+
+  const list = await (await fetch(`${url}/admin/clients`, { headers: { cookie: adminCookie } })).text();
+  expect(list).toContain("Notes 2");
+  expect(list).toContain("https://notes.example.com/new");
+  expect(hashes()).toBe(before);
+
+  expect((await post("/admin/clients/99/delete")).status).toBe(404);
+  expect((await post("/admin/clients/1/delete")).status).toBe(200);
+  expect(await (await fetch(`${url}/admin/clients`, { headers: { cookie: adminCookie } })).text()).not.toContain("Notes 2");
+
+  const audit = await (await fetch(`${url}/admin/audit`, { headers: { cookie: adminCookie } })).text();
+  expect(audit).toContain("client.update");
+  expect(audit).toContain("client.delete");
 });

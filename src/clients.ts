@@ -1,0 +1,56 @@
+import type { DatabaseSync } from "node:sqlite";
+import { recordAudit } from "./audit.js";
+import type { Clock } from "./clock.js";
+import { transaction } from "./db.js";
+import { hashToken, newToken } from "./tokens.js";
+
+export interface ClientApp {
+  id: number;
+  clientId: string;
+  name: string;
+  redirectUris: string[];
+}
+
+/** Registers a Client App and audits it. The secret is returned here once; only its hash is stored. */
+export function createClient(db: DatabaseSync, name: string, redirectUris: string[], actor: string, now: Clock = Date.now) {
+  const clientId = newToken();
+  const secret = newToken();
+  transaction(db, () => {
+    db.prepare("INSERT INTO client_apps (client_id, name, secret_hash, redirect_uris, created_at) VALUES (?, ?, ?, ?, ?)").run(
+      clientId,
+      name,
+      hashToken(secret),
+      JSON.stringify(redirectUris),
+      now(),
+    );
+    recordAudit(db, now, actor, "client.create", name);
+  });
+  return { clientId, secret };
+}
+
+export function listClients(db: DatabaseSync): ClientApp[] {
+  return db
+    .prepare("SELECT id, client_id, name, redirect_uris FROM client_apps ORDER BY id")
+    .all()
+    .map((r) => ({ id: Number(r.id), clientId: String(r.client_id), name: String(r.name), redirectUris: JSON.parse(String(r.redirect_uris)) }));
+}
+
+/** Renames a Client App and replaces its redirect URLs, keeping its secret, and audits it. Returns false if there is no such app. */
+export function updateClient(db: DatabaseSync, id: number, name: string, redirectUris: string[], actor: string, now: Clock = Date.now) {
+  return transaction(db, () => {
+    const { changes } = db.prepare("UPDATE client_apps SET name = ?, redirect_uris = ? WHERE id = ?").run(name, JSON.stringify(redirectUris), id);
+    if (changes) recordAudit(db, now, actor, "client.update", name);
+    return changes > 0;
+  });
+}
+
+/** Deletes a Client App and audits it. Returns false if there is no such app. */
+export function deleteClient(db: DatabaseSync, id: number, actor: string, now: Clock = Date.now) {
+  return transaction(db, () => {
+    const app = db.prepare("SELECT name FROM client_apps WHERE id = ?").get(id) as { name: string } | undefined;
+    if (!app) return false;
+    db.prepare("DELETE FROM client_apps WHERE id = ?").run(id);
+    recordAudit(db, now, actor, "client.delete", app.name);
+    return true;
+  });
+}

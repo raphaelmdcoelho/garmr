@@ -2,11 +2,31 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { createUser, reissueInvite } from "./admin.js";
 import { latestAudit } from "./audit.js";
+import { createClient, deleteClient, listClients, updateClient } from "./clients.js";
 import type { RouteOptions } from "./routes.js";
 import { currentUser } from "./session.js";
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const isValidRedirectUri = (s: string) => {
+  try {
+    const u = new URL(s);
+    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    return (u.protocol === "https:" || (u.protocol === "http:" && local)) && !u.hash;
+  } catch {
+    return false;
+  }
+};
+
+/** Reads and validates the Client App form: returns the fields, or an error message. */
+function parseClientForm(body: { name?: string; redirect_uris?: string } | undefined) {
+  const name = (body?.name ?? "").trim();
+  const uris = (body?.redirect_uris ?? "").split(/\s+/).filter(Boolean);
+  if (!name || name.length > 100) return "Invalid name";
+  if (!uris.length || !uris.every(isValidRedirectUri)) return "Invalid redirect URL";
+  return { name, uris };
+}
 
 const page = (body: string) => `<!doctype html><title>Garmr admin</title>${body}`;
 
@@ -69,6 +89,46 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const invite = reissueInvite(db, Number(req.params.id), actor(req), now);
       if (!invite) return reply.code(404).send("No such User");
       return reply.type("text/html").send(inviteLinkPage(invite.email, invite.invitePath));
+    });
+
+    admin.get("/admin/clients", async (_req, reply) => {
+      const rows = listClients(db)
+        .map((c) => `<li>${escapeHtml(c.name)} <code>${escapeHtml(c.clientId)}</code>
+<form method="post" action="/admin/clients/${c.id}"><input name="name" value="${escapeHtml(c.name)}" required>
+<textarea name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea><button>Save</button></form>
+<form method="post" action="/admin/clients/${c.id}/delete"><button>Delete</button></form></li>`)
+        .join("");
+      return reply.type("text/html").send(
+        page(`<h1>Client Apps</h1><ul>${rows}</ul>
+<h2>Register a Client App</h2>
+<form method="post" action="/admin/clients"><input name="name" required>
+<textarea name="redirect_uris" required placeholder="One redirect URL per line"></textarea><button>Register</button></form>`),
+      );
+    });
+
+    admin.post<{ Body: { name?: string; redirect_uris?: string } }>("/admin/clients", async (req, reply) => {
+      const form = parseClientForm(req.body);
+      if (typeof form === "string") return reply.code(400).send(form);
+      const { name, uris } = form;
+      const { clientId, secret } = createClient(db, name, uris, actor(req), now);
+      return reply.type("text/html").send(
+        page(`<h1>${escapeHtml(name)} registered</h1>
+<p>Client ID: <code>${escapeHtml(clientId)}</code></p>
+<p>Client secret, shown only now: <code id="client-secret">${escapeHtml(secret)}</code></p>
+<p><a href="/admin/clients">Back to Client Apps</a></p>`),
+      );
+    });
+
+    admin.post<{ Params: { id: string }; Body: { name?: string; redirect_uris?: string } }>("/admin/clients/:id", async (req, reply) => {
+      const form = parseClientForm(req.body);
+      if (typeof form === "string") return reply.code(400).send(form);
+      if (!updateClient(db, Number(req.params.id), form.name, form.uris, actor(req), now)) return reply.code(404).send("No such Client App");
+      return reply.redirect("/admin/clients", 303);
+    });
+
+    admin.post<{ Params: { id: string } }>("/admin/clients/:id/delete", async (req, reply) => {
+      if (!deleteClient(db, Number(req.params.id), actor(req), now)) return reply.code(404).send("No such Client App");
+      return reply.redirect("/admin/clients", 303);
     });
 
     admin.get("/admin/audit", async (_req, reply) => {
