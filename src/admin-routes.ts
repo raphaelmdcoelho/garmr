@@ -1,6 +1,8 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { createUser, issueInvite } from "./admin.js";
+import { latestAudit, recordAudit } from "./audit.js";
+import { transaction } from "./db.js";
 import type { RouteOptions } from "./routes.js";
 import { currentUser } from "./session.js";
 
@@ -26,6 +28,9 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       }
     });
     admin.addHook("onSend", async (_req, reply) => void reply.header("cache-control", "no-store"));
+
+    // The preHandler above guarantees a signed-in Admin on every route here.
+    const actor = (req: FastifyRequest) => currentUser(db, req, now)!.email;
 
     const inviteLinkPage = (email: string, path: string) =>
       page(
@@ -53,7 +58,11 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const email = (req.body?.email ?? "").trim();
       if (!/^[^@\s]+@[^@\s]+$/.test(email) || email.length > 254) return reply.code(400).send("Invalid email");
       try {
-        const { invitePath } = createUser(db, email, false, now);
+        const { invitePath } = transaction(db, () => {
+          const created = createUser(db, email, false, now);
+          recordAudit(db, now, actor(req), "user.create", email);
+          return created;
+        });
         return reply.type("text/html").send(inviteLinkPage(email, invitePath));
       } catch (err) {
         if (/UNIQUE/.test((err as Error).message)) return reply.code(409).send("A User with that email already exists");
@@ -66,7 +75,24 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         | { id: number; email: string }
         | undefined;
       if (!user) return reply.code(404).send("No such User");
-      return reply.type("text/html").send(inviteLinkPage(user.email, issueInvite(db, user.id, now)));
+      const path = transaction(db, () => {
+        recordAudit(db, now, actor(req), "invite.reissue", user.email);
+        return issueInvite(db, user.id, now);
+      });
+      return reply.type("text/html").send(inviteLinkPage(user.email, path));
+    });
+
+    admin.get("/admin/audit", async (_req, reply) => {
+      const rows = latestAudit(db)
+        .map(
+          (e) =>
+            `<tr><td>${new Date(e.at).toISOString()}</td><td>${escapeHtml(e.actor)}</td><td>${escapeHtml(e.action)}</td><td>${escapeHtml(e.target ?? "")}</td></tr>`,
+        )
+        .join("");
+      return reply.type("text/html").send(
+        page(`<h1>Audit log</h1><table><tr><th>When</th><th>Who</th><th>What</th><th>Target</th></tr>${rows}</table>
+<p><a href="/admin/users">Back to Users</a></p>`),
+      );
     });
   });
 }

@@ -12,6 +12,8 @@ export interface StartOptions {
   baseUrl?: string;
   /** Clock in ms since epoch; injectable so tests can move time. */
   now?: Clock;
+  /** Trust one proxy hop (Caddy) for the client IP; leave off when Garmr is reachable directly. */
+  trustProxy?: boolean;
 }
 
 export interface RunningApp {
@@ -21,7 +23,7 @@ export interface RunningApp {
 
 export async function startApp(opts: StartOptions): Promise<RunningApp> {
   const { db, schemaVersion } = openDatabase(opts.dbPath);
-  const server = Fastify();
+  const server = Fastify({ trustProxy: opts.trustProxy ? (_address: string, hop: number) => hop < 1 : false });
   const routeOptions = { now: opts.now ?? Date.now, baseUrl: opts.baseUrl ?? "http://localhost:3000" };
   registerRoutes(server, db, routeOptions);
   registerAdminRoutes(server, db, routeOptions);

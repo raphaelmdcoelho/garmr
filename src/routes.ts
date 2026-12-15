@@ -1,9 +1,10 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./admin.js";
 import { transaction } from "./db.js";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
 import { currentUser, endSession, endSessionsFor, startSession } from "./session.js";
+import { FAIL_WINDOW_MS, FailureLimiter, MAX_FAILURES_PER_EMAIL, MAX_FAILURES_PER_IP } from "./rate-limit.js";
 import { hashToken } from "./tokens.js";
 
 export interface RouteOptions {
@@ -28,14 +29,29 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
     (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))),
   );
 
-  const notFound = (reply: FastifyReply) => reply.code(404).type("text/html").send("Invite not found");
+  const signinByEmail = new FailureLimiter(MAX_FAILURES_PER_EMAIL, FAIL_WINDOW_MS, now);
+  const signinByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
+  const tooMany = (reply: FastifyReply, ms: number) =>
+    reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");
+
+  const inviteByIp = new FailureLimiter(MAX_FAILURES_PER_IP, FAIL_WINDOW_MS, now);
+  /** Counts a bad or expired Invite token against the caller's IP, then answers 404. */
+  const notFound = (req: FastifyRequest, reply: FastifyReply) => {
+    inviteByIp.recordFailure(req.ip);
+    return reply.code(404).type("text/html").send("Invite not found");
+  };
   const openInvite = (token: string) =>
     db
       .prepare("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
       .get(hashToken(token), now());
 
+  server.addHook("onRequest", async (req, reply) => {
+    const blocked = req.url.startsWith("/invite/") ? inviteByIp.blockedFor(req.ip) : 0;
+    if (blocked) return tooMany(reply, blocked);
+  });
+
   server.get<{ Params: { token: string } }>("/invite/:token", async (req, reply) => {
-    if (!openInvite(req.params.token)) return notFound(reply);
+    if (!openInvite(req.params.token)) return notFound(req, reply);
     return reply.type("text/html").send(inviteForm);
   });
 
@@ -43,7 +59,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
     "/invite/:token",
     async (req, reply) => {
       // Check the token first so an unauthenticated caller can't force argon2 work with a fake one.
-      if (!openInvite(req.params.token)) return notFound(reply);
+      if (!openInvite(req.params.token)) return notFound(req, reply);
       const password = req.body?.password ?? "";
       if (password.length < MIN_PASSWORD_LENGTH) {
         return reply.code(400).send(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
@@ -63,7 +79,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
         endSessionsFor(db, userId);
         return true;
       });
-      if (!redeemed) return notFound(reply);
+      if (!redeemed) return notFound(req, reply);
       return reply.type("text/html").send("Password set. You can now sign in.");
     },
   );
@@ -72,12 +88,19 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
 
   server.post<{ Body: { email?: string; password?: string } }>("/signin", async (req, reply) => {
     const { email = "", password = "" } = req.body ?? {};
+    const emailKey = email.trim().toLowerCase();
+    const blocked = Math.max(signinByEmail.blockedFor(emailKey), signinByIp.blockedFor(req.ip));
+    if (blocked) return tooMany(reply, blocked);
     const user = db
       .prepare("SELECT id, password_hash FROM users WHERE email = ?")
       .get(email) as { id: number; password_hash: string | null } | undefined;
     const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
-    if (!user?.password_hash || !ok) return reply.code(401).send("Invalid email or password");
-
+    if (!user?.password_hash || !ok) {
+      signinByEmail.recordFailure(emailKey);
+      signinByIp.recordFailure(req.ip);
+      return reply.code(401).send("Invalid email or password");
+    }
+    signinByEmail.reset(emailKey);
     startSession(db, reply, user.id, now);
     return { ok: true };
   });

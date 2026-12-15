@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { recordAudit } from "./audit.js";
 import { transaction } from "./db.js";
 import { hashToken, newToken } from "./tokens.js";
 
@@ -32,4 +33,8 @@ export function createUser(db: DatabaseSync, email: string, isAdmin: boolean, no
 
 /** Creates an Admin without a password and returns the path of their Invite link. */
 export const createAdmin = (db: DatabaseSync, email: string, now: Clock = Date.now) =>
-  createUser(db, email, true, now).invitePath;
+  transaction(db, () => {
+    const { invitePath } = createUser(db, email, true, now);
+    recordAudit(db, now, "cli", "admin.create", email);
+    return invitePath;
+  });
