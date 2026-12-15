@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { createUser, reissueInvite } from "./admin.js";
+import { accessFor, setAccess } from "./access.js";
 import { latestAudit } from "./audit.js";
 import { createClient, deleteClient, listClients, updateClient } from "./clients.js";
 import type { RouteOptions } from "./routes.js";
@@ -129,6 +130,30 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
     admin.post<{ Params: { id: string } }>("/admin/clients/:id/delete", async (req, reply) => {
       if (!deleteClient(db, Number(req.params.id), actor(req), now)) return reply.code(404).send("No such Client App");
       return reply.redirect("/admin/clients", 303);
+    });
+
+    admin.get("/admin/access", async (_req, reply) => {
+      const apps = listClients(db);
+      const forms = db
+        .prepare("SELECT id, email FROM users ORDER BY id")
+        .all()
+        .map((u) => {
+          const allowed = accessFor(db, Number(u.id));
+          const boxes = apps
+            .map((a) => `<label><input type="checkbox" name="app_${a.id}"${allowed.has(a.id) ? " checked" : ""}> ${escapeHtml(a.name)}</label>`)
+            .join(" ");
+          return `<form method="post" action="/admin/users/${u.id}/access"><strong>${escapeHtml(String(u.email))}</strong> ${boxes} <button>Save</button></form>`;
+        })
+        .join("");
+      return reply.type("text/html").send(
+        page(`<h1>Access</h1>${apps.length ? forms : "<p>No Client Apps registered yet.</p>"}<p><a href="/admin/users">Back to Users</a></p>`),
+      );
+    });
+
+    admin.post<{ Params: { id: string }; Body: Record<string, string> }>("/admin/users/:id/access", async (req, reply) => {
+      const ids = Object.keys(req.body ?? {}).flatMap((k) => (/^app_\d+$/.test(k) ? [Number(k.slice(4))] : []));
+      if (!setAccess(db, Number(req.params.id), ids, actor(req), now)) return reply.code(404).send("No such User");
+      return reply.redirect("/admin/access", 303);
     });
 
     admin.get("/admin/audit", async (_req, reply) => {

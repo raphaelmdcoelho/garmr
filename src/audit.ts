@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.js";
 
-export type AuditAction = "user.create" | "admin.create" | "invite.reissue" | "client.create" | "client.update" | "client.delete";
+export type AuditAction = "user.create" | "admin.create" | "invite.reissue" | "client.create" | "client.update" | "client.delete" | "access.grant" | "access.revoke";
 
 export interface AuditEntry {
   at: number;

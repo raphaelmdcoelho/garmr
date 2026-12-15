@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, type RunningApp } from "../src/app.js";
 import { createAdmin } from "../src/admin.js";
+import { hasAccess } from "../src/access.js";
 import { openDatabase } from "../src/db.js";
 import { cookieOf, form } from "./helpers.js";
 
@@ -65,10 +66,12 @@ test("only a signed-in Admin can use the admin screens", async () => {
       fetch(`${url}/admin/users/1/invite`, { method: "POST", headers: cookie ? { cookie } : {} }),
       fetch(`${url}/admin/clients`, { headers: cookie ? { cookie } : {} }),
       fetch(`${url}/admin/clients`, { ...form({ name: "X", redirect_uris: "https://x.example.com/cb" }), headers: { ...form({}).headers, ...(cookie ? { cookie } : {}) } }),
+      fetch(`${url}/admin/access`, { headers: cookie ? { cookie } : {} }),
+      fetch(`${url}/admin/users/1/access`, { method: "POST", headers: cookie ? { cookie } : {} }),
     ]);
 
-  expect((await attempts()).map((r) => r.status)).toEqual([401, 401, 401, 401, 401]);
-  expect((await attempts(userCookie)).map((r) => r.status)).toEqual([403, 403, 403, 403, 403]);
+  expect((await attempts()).map((r) => r.status)).toEqual([401, 401, 401, 401, 401, 401, 401]);
+  expect((await attempts(userCookie)).map((r) => r.status)).toEqual([403, 403, 403, 403, 403, 403, 403]);
   expect((await fetch(`${url}/admin/users`, { headers: { cookie: adminCookie } })).status).toBe(200);
   expect(await (await fetch(`${url}/admin/users`, { headers: { cookie: adminCookie } })).text()).toContain("bob@example.com");
 });
@@ -208,4 +211,83 @@ test("an Admin edits and deletes a Client App, keeping its secret on edit, and b
   const audit = await (await fetch(`${url}/admin/audit`, { headers: { cookie: adminCookie } })).text();
   expect(audit).toContain("client.update");
   expect(audit).toContain("client.delete");
+});
+
+/** Sets which Client Apps (by row id) a User may open, as the Access form does. */
+const setAccess = (url: string, cookie: string, userId: number, clientIds: number[]) => {
+  const body = new URLSearchParams(clientIds.map((id) => [`app_${id}`, "on"])).toString();
+  return fetch(`${url}/admin/users/${userId}/access`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+    body,
+  });
+};
+
+test("a User has no Access by default; an Admin grants and revokes it, effective immediately", async () => {
+  const { url, adminCookie, dbPath } = await setup();
+  await createUser(url, adminCookie, "alice@example.com"); // User 2
+  await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" }); // App 1
+  await registerClient(url, adminCookie, { name: "Wiki", redirect_uris: "https://wiki.example.com/cb" }); // App 2
+  const { db } = openDatabase(dbPath);
+
+  expect([hasAccess(db, 2, 1), hasAccess(db, 2, 2)]).toEqual([false, false]);
+
+  expect((await setAccess(url, adminCookie, 2, [1])).status).toBe(200);
+  expect([hasAccess(db, 2, 1), hasAccess(db, 2, 2)]).toEqual([true, false]);
+  expect(hasAccess(db, 1, 1)).toBe(false); // Admins get no automatic Access
+
+  await setAccess(url, adminCookie, 2, [2]);
+  expect([hasAccess(db, 2, 1), hasAccess(db, 2, 2)]).toEqual([false, true]);
+
+  await setAccess(url, adminCookie, 2, []);
+  expect([hasAccess(db, 2, 1), hasAccess(db, 2, 2)]).toEqual([false, false]);
+});
+
+test("the Access page shows each User's current Access, and an unknown User is a 404", async () => {
+  const { url, adminCookie } = await setup();
+  await createUser(url, adminCookie, "alice@example.com"); // User 2
+  await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" }); // App 1
+  await registerClient(url, adminCookie, { name: "Wiki", redirect_uris: "https://wiki.example.com/cb" }); // App 2
+  await setAccess(url, adminCookie, 2, [1]);
+
+  const page = await (await fetch(`${url}/admin/access`, { headers: { cookie: adminCookie } })).text();
+  const aliceForm = /<form[^>]*\/admin\/users\/2\/access[\s\S]*?<\/form>/.exec(page)?.[0] ?? "";
+  expect(aliceForm).toContain("alice@example.com");
+  expect(aliceForm).toMatch(/name="app_1"[^>]*checked/);
+  expect(aliceForm).not.toMatch(/name="app_2"[^>]*checked/);
+
+  expect((await setAccess(url, adminCookie, 99, [1])).status).toBe(404);
+});
+
+test("granting and revoking Access are audited, and saving without changes is not", async () => {
+  const { url, adminCookie } = await setup();
+  await createUser(url, adminCookie, "alice@example.com"); // User 2
+  await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" }); // App 1
+  const audit = async () => await (await fetch(`${url}/admin/audit`, { headers: { cookie: adminCookie } })).text();
+  const count = (html: string, action: string) => html.split(action).length - 1;
+
+  await setAccess(url, adminCookie, 2, [1]);
+  await setAccess(url, adminCookie, 2, [1]); // unchanged
+  let log = await audit();
+  expect(count(log, "access.grant")).toBe(1);
+  expect(log).toContain("alice@example.com → Notes");
+
+  await setAccess(url, adminCookie, 2, []);
+  await setAccess(url, adminCookie, 2, []); // unchanged
+  log = await audit();
+  expect(count(log, "access.revoke")).toBe(1);
+  expect(count(log, "access.grant")).toBe(1);
+});
+
+test("deleting a Client App drops its grants, even if its id is reused", async () => {
+  const { url, adminCookie, dbPath } = await setup();
+  await createUser(url, adminCookie, "alice@example.com"); // User 2
+  await registerClient(url, adminCookie, { name: "Notes", redirect_uris: "https://notes.example.com/cb" }); // App 1
+  await setAccess(url, adminCookie, 2, [1]);
+  await fetch(`${url}/admin/clients/1/delete`, { method: "POST", headers: { cookie: adminCookie } });
+  await registerClient(url, adminCookie, { name: "Wiki", redirect_uris: "https://wiki.example.com/cb" });
+
+  const { db } = openDatabase(dbPath);
+  expect(db.prepare("SELECT id FROM client_apps").all()).toEqual([{ id: 1 }]); // the id really was reused
+  expect(hasAccess(db, 2, 1)).toBe(false);
 });
