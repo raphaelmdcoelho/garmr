@@ -3,6 +3,7 @@ import type { Clock } from "./clock.js";
 import { openDatabase } from "./db.js";
 import { registerAdminRoutes } from "./admin-routes.js";
 import { parseSecretKey } from "./secret-box.js";
+import { registerLauncher } from "./launcher.js";
 import { registerOidc } from "./oidc.js";
 import { registerRoutes } from "./routes.js";
 
@@ -31,6 +32,7 @@ export async function startApp(opts: StartOptions): Promise<RunningApp> {
   const routeOptions = { now: opts.now ?? Date.now, baseUrl: opts.baseUrl ?? "http://localhost:3000", secretKey: parseSecretKey(opts.secretKey) };
   registerRoutes(server, db, routeOptions);
   registerAdminRoutes(server, db, routeOptions);
+  registerLauncher(server, db, routeOptions);
   await registerOidc(server, db, routeOptions);
   server.get("/health", async () => ({ status: "ok", schemaVersion }));
   const url = await server.listen({ port: opts.port ?? 3000, host: opts.host ?? "127.0.0.1" });

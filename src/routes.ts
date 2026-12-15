@@ -21,8 +21,8 @@ const inviteForm = `<!doctype html><title>Garmr</title>
 
 const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Only paths into the OIDC interaction may follow a sign-in; anything else (another site, another page) is ignored. */
-const safeReturnTo = (value: unknown) => (typeof value === "string" && /^\/interaction\/[\w-]+$/.test(value) ? value : undefined);
+/** Only the Launcher and the OIDC interaction may follow a sign-in; anything else (another site, another page) is ignored. */
+const safeReturnTo = (value: unknown) => (typeof value === "string" && /^(\/|\/interaction\/[\w-]+)$/.test(value) ? value : undefined);
 
 const signinForm = (returnTo?: string) => `<!doctype html><title>Garmr</title>
 <h1>Sign in</h1>
@@ -91,7 +91,7 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
   );
 
   server.get<{ Querystring: { return_to?: string } }>("/signin", async (req, reply) =>
-    reply.type("text/html").send(signinForm(safeReturnTo(req.query.return_to))),
+    reply.type("text/html").send(signinForm(safeReturnTo(req.query.return_to) ?? "/")),
   );
 
   server.post<{ Body: { email?: string; password?: string; return_to?: string } }>("/signin", async (req, reply) => {

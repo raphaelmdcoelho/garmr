@@ -3,12 +3,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { createUser, reissueInvite } from "./admin.js";
 import { accessFor, setAccess } from "./access.js";
 import { latestAudit } from "./audit.js";
+import { escapeHtml } from "./html.js";
 import { createClient, deleteClient, listClients, updateClient } from "./clients.js";
 import type { RouteOptions } from "./routes.js";
 import { currentUser } from "./session.js";
-
-const escapeHtml = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const isValidRedirectUri = (s: string) => {
   try {
