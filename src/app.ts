@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { startBackupSchedule } from "./backup.js";
 import type { Clock } from "./clock.js";
 import { openDatabase } from "./db.js";
 import { registerAdminRoutes } from "./admin-routes.js";
@@ -15,6 +16,8 @@ export interface StartOptions {
   baseUrl?: string;
   /** Server key for secrets kept at rest: 32 bytes, base64 (GARMR_SECRET_KEY). */
   secretKey: string;
+  /** Directory for the nightly backup (03:00 UTC); no backups are made when unset. */
+  backupDir?: string;
   /** Clock in ms since epoch; injectable so tests can move time. */
   now?: Clock;
   /** Trust one proxy hop (Caddy) for the client IP; leave off when Garmr is reachable directly. */
@@ -36,7 +39,9 @@ export async function startApp(opts: StartOptions): Promise<RunningApp> {
   await registerOidc(server, db, routeOptions);
   server.get("/health", async () => ({ status: "ok", schemaVersion }));
   const url = await server.listen({ port: opts.port ?? 3000, host: opts.host ?? "127.0.0.1" });
+  const stopBackups = opts.backupDir ? startBackupSchedule(db, { dir: opts.backupDir, now: opts.now }) : () => {};
   return { url, close: async () => {
+      stopBackups();
       await server.close();
       db.close();
     },

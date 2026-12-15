@@ -17,6 +17,7 @@ const app = await startApp({
   dbPath,
   baseUrl: process.env.GARMR_BASE_URL,
   secretKey: process.env.GARMR_SECRET_KEY,
+  backupDir: process.env.GARMR_BACKUP_DIR,
   // shortcut: trusts one proxy hop and assumes Garmr is only reachable through Caddy (which sets X-Forwarded-For);
   // make it configurable before exposing Garmr any other way.
   trustProxy: true,
@@ -24,6 +25,7 @@ const app = await startApp({
   host: process.env.HOST ?? "0.0.0.0",
 });
 console.log(`Garmr listening on ${app.url}`);
+if (!process.env.GARMR_BACKUP_DIR) console.warn("GARMR_BACKUP_DIR is not set: no nightly backups will be made");
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => void app.close().then(() => process.exit(0)));

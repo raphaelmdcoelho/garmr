@@ -8,11 +8,11 @@ RUN npm run build
 
 FROM node:24-slim
 WORKDIR /app
-ENV NODE_ENV=production GARMR_DB_PATH=/data/garmr.db
+ENV NODE_ENV=production GARMR_DB_PATH=/data/garmr.db GARMR_BACKUP_DIR=/backups
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
-RUN mkdir /data && chown node:node /data
+RUN mkdir /data /backups && chown node:node /data /backups
 VOLUME /data
 EXPOSE 3000
 USER node

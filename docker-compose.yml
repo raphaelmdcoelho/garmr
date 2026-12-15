@@ -7,6 +7,7 @@ services:
       GARMR_SECRET_KEY: ${GARMR_SECRET_KEY:?set GARMR_SECRET_KEY in .env (openssl rand -base64 32)}
     volumes:
       - garmr-data:/data
+      - ./backups:/backups # nightly backups land here; copy them off this machine yourself
   caddy:
     image: caddy:2
     restart: unless-stopped
