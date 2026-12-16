@@ -12,7 +12,7 @@ export function registerLauncher(server: FastifyInstance, db: DatabaseSync, { no
     const user = currentUser(db, req, now);
     if (!user) return reply.redirect("/signin?return_to=%2F", 303);
     const allowed = accessFor(db, user.id);
-    const apps = listClients(db).filter((c) => allowed.has(c.id));
+    const apps = listClients(db).filter((c) => c.hasSecret && allowed.has(c.id));
     const links = apps
       .map((c) => `<li><a href="${escapeHtml(new URL(c.redirectUris[0]!).origin)}/">${escapeHtml(c.name)}</a></li>`)
       .join("");

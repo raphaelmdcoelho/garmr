@@ -50,7 +50,7 @@ export async function registerOidc(server: FastifyInstance, db: DatabaseSync, { 
         | { id: number; email: string; name: string | null }
         | undefined;
       const clientId = token?.clientId ?? ctx.oidc?.client?.clientId;
-      if (!user || (token && clientId && !hasAccessToClient(db, user.id, clientId))) return undefined;
+      if (!user || (token && !(clientId && hasAccessToClient(db, user.id, clientId)))) return undefined; // a token with no client is refused too
       return { accountId: sub, claims: async () => ({ sub, email: user.email, name: user.name ?? user.email }) };
     },
   });
@@ -64,7 +64,13 @@ export async function registerOidc(server: FastifyInstance, db: DatabaseSync, { 
 
   // Where the provider sends the browser to log in or consent; Garmr's own session decides who is signed in.
   server.get<{ Params: { uid: string } }>("/interaction/:uid", async (req, reply) => {
-    const details = await provider.interactionDetails(req.raw, reply.raw);
+    let details;
+    try {
+      details = await provider.interactionDetails(req.raw, reply.raw);
+    } catch {
+      // Unknown or expired (for example after a restart): there is nothing to resume.
+      return reply.code(400).type("text/html").send("This sign-in link has expired or is not valid. Start again from the app.");
+    }
     const user = currentUser(db, req, now);
     if (!user) return reply.redirect(`/signin?return_to=${encodeURIComponent(`/interaction/${req.params.uid}`)}`, 303);
 
@@ -84,6 +90,10 @@ export async function registerOidc(server: FastifyInstance, db: DatabaseSync, { 
       result = { consent: { grantId: await grant.save() } };
     }
     reply.hijack();
-    await provider.interactionFinished(req.raw, reply.raw, result, { mergeWithLastSubmission: false });
+    try {
+      await provider.interactionFinished(req.raw, reply.raw, result, { mergeWithLastSubmission: false });
+    } catch {
+      reply.raw.destroy(); // Fastify can no longer answer once the response is hijacked
+    }
   });
 }

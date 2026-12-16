@@ -16,3 +16,4 @@
 - Not signed in: 303 to `/signin?return_to=%2F`. The sign-in page now always carries a `return_to` (default `/`), so a person in a browser lands on the Launcher after signing in. `return_to` accepts only `/` and `/interaction/<id>`; sign-ins without it still answer JSON, as before.
 - `escapeHtml` moved to `src/html.ts`.
 - Not tested: the page in a browser (tests read status codes and HTML text).
+- Apps without a usable secret (see ticket 07) are not listed.

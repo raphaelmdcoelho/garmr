@@ -92,7 +92,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 
     admin.get("/admin/clients", async (_req, reply) => {
       const rows = listClients(db)
-        .map((c) => `<li>${escapeHtml(c.name)} <code>${escapeHtml(c.clientId)}</code>
+        .map((c) => `<li>${escapeHtml(c.name)} <code>${escapeHtml(c.clientId)}</code>${c.hasSecret ? "" : " <strong>has no usable secret: delete it and register it again</strong>"}
 <form method="post" action="/admin/clients/${c.id}"><input name="name" value="${escapeHtml(c.name)}" required>
 <textarea name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea><button>Save</button></form>
 <form method="post" action="/admin/clients/${c.id}/delete"><button>Delete</button></form></li>`)

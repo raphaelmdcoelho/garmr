@@ -193,3 +193,13 @@ test("each install has its own signing key, kept across restarts, and the JWKS e
   expect(otherInstall).not.toEqual(first); // not a key baked into the library
   expect(first.keys[0]).not.toHaveProperty("d");
 });
+
+test("a stale or made-up interaction link is a clear 400, not a crash", async () => {
+  const w = await world({ grant: true });
+  const browser = new Browser(w.url);
+
+  const unknown = await browser.request("/interaction/not-a-real-interaction");
+
+  expect(unknown.status).toBe(400);
+  expect(await unknown.text()).toContain("expired");
+});

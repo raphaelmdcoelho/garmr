@@ -10,6 +10,8 @@ export interface ClientApp {
   clientId: string;
   name: string;
   redirectUris: string[];
+  /** False for apps registered before secrets were stored encrypted: they cannot sign anyone in until re-registered. */
+  hasSecret: boolean;
 }
 
 /** Registers a Client App and audits it. The secret is returned here once; it is stored encrypted with the server key. */
@@ -31,9 +33,9 @@ export function createClient(db: DatabaseSync, name: string, redirectUris: strin
 
 export function listClients(db: DatabaseSync): ClientApp[] {
   return db
-    .prepare("SELECT id, client_id, name, redirect_uris FROM client_apps ORDER BY id")
+    .prepare("SELECT id, client_id, name, redirect_uris, secret_enc IS NOT NULL AS has_secret FROM client_apps ORDER BY id")
     .all()
-    .map((r) => ({ id: Number(r.id), clientId: String(r.client_id), name: String(r.name), redirectUris: JSON.parse(String(r.redirect_uris)) }));
+    .map((r) => ({ id: Number(r.id), clientId: String(r.client_id), name: String(r.name), redirectUris: JSON.parse(String(r.redirect_uris)), hasSecret: r.has_secret === 1 }));
 }
 
 /** Renames a Client App and replaces its redirect URLs, keeping its secret, and audits it. Returns false if there is no such app. */

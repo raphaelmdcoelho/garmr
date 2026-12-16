@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { openDatabase } from "../src/db.js";
 import { PASSWORD, closeApps, cookieOf, form, registerClient, setAccess, setup, signedInUser } from "./helpers.js";
 
 afterEach(closeApps);
@@ -60,4 +61,18 @@ test("signing in with a return_to that is not one of ours does not redirect", as
     const res = await fetch(`${url}/signin`, { ...form({ email: "alice@example.com", password: PASSWORD, return_to }), redirect: "manual" });
     expect([return_to, res.status]).toEqual([return_to, 200]);
   }
+});
+
+test("an app that predates encrypted secrets is flagged for the Admin and kept out of the Launcher", async () => {
+  const { url, adminCookie, dbPath, launcher } = await world();
+  await setAccess(url, adminCookie, 2, [1, 2]);
+  openDatabase(dbPath).db.prepare("UPDATE client_apps SET secret_enc = NULL WHERE id = 1").run(); // as left by migration 0006
+
+  const page = await launcher();
+  expect(page).not.toContain("Notes");
+  expect(page).toContain('<a href="https://wiki.example.com/">Wiki</a>');
+
+  const admin = await (await fetch(`${url}/admin/clients`, { headers: { cookie: adminCookie } })).text();
+  expect(admin).toMatch(/Notes[\s\S]*register it again/);
+  expect(admin).not.toMatch(/Wiki[^<]*<code>[^<]*<\/code>\s*[^<]*register it again/);
 });
