@@ -7,9 +7,7 @@ Garmr keeps everything in one SQLite file: Users and their password hashes, Clie
 **Not in a backup:**
 
 - `GARMR_SECRET_KEY`. Client App secrets and the signing key are sealed with it. A restore needs the same key, or Garmr refuses to start. Store the key somewhere other than next to the backups (a password manager), or the backups are no use if you lose the server.
-- OIDC provider sessions (held in memory). After a restore everyone signs in again.
-
-The backup **does** contain Garmr's own sign-in sessions (hashed). Restoring it would bring back sessions that were live when it was taken, including ones a User ended by signing out afterwards, so the restore steps below delete them.
+The backup **does** contain Garmr's own sign-in sessions (hashed) and the OIDC provider's sessions, codes and tokens (sealed with the secret key). Restoring it would bring back sessions that were live when it was taken, including ones a User ended by signing out afterwards, so the restore steps below delete them.
 
 ## Nightly backup
 
@@ -29,11 +27,11 @@ Garmr writes `garmr-YYYYMMDDTHHMMSSZ.db` to `GARMR_BACKUP_DIR` at 03:00 UTC ever
      'rm -f /data/garmr.db /data/garmr.db-wal /data/garmr.db-shm && cp /backups/garmr-20261215T030000Z.db /data/garmr.db'
    ```
 
-3. End every restored sign-in session, so nobody who signed out since the backup is signed in again:
+3. End every restored sign-in session and provider session, so nobody who signed out since the backup is signed in again:
 
    ```sh
    docker compose run --rm --no-deps --entrypoint node garmr -e \
-     'new (require("node:sqlite").DatabaseSync)("/data/garmr.db").exec("DELETE FROM sessions")'
+     'new (require("node:sqlite").DatabaseSync)("/data/garmr.db").exec("DELETE FROM sessions; DELETE FROM oidc_state")'
    ```
 
 4. Make sure `GARMR_SECRET_KEY` in `.env` is the key the backup was made with.

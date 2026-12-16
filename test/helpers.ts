@@ -70,6 +70,11 @@ export class Browser {
   private jar = new Map<string, string>();
   constructor(private url: string, private publicOrigin = "https://auth.example.com") {}
 
+  /** Same browser, same cookies, but the server was restarted on another port. */
+  moveTo(url: string) {
+    this.url = url;
+  }
+
   async request(target: string, init: RequestInit = {}) {
     const local = target.startsWith(this.publicOrigin) ? this.url + target.slice(this.publicOrigin.length) : target.startsWith("/") ? this.url + target : target;
     const cookie = [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ");

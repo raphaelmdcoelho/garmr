@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "../src/app.js";
+import { openDatabase } from "../src/db.js";
 import { Browser, PASSWORD, TEST_SECRET_KEY, closeApps, form, setAccess, setup } from "./helpers.js";
 import { REDIRECT_URI, authorize, b64url, claimsOf, exchangeCode, world } from "./oidc-helpers.js";
 
@@ -202,4 +203,49 @@ test("a stale or made-up interaction link is a clear 400, not a crash", async ()
 
   expect(unknown.status).toBe(400);
   expect(await unknown.text()).toContain("expired");
+});
+
+async function restart(w: { dbPath: string }) {
+  await closeApps();
+  const app = await startApp({ dbPath: w.dbPath, port: 0, baseUrl: "https://auth.example.com", secretKey: TEST_SECRET_KEY });
+  w2.push(app);
+  return app.url;
+}
+const w2: { close(): Promise<void> }[] = [];
+afterEach(async () => void (await Promise.all(w2.splice(0).map((a) => a.close()))));
+
+test("a code issued before a restart can still be exchanged afterwards", async () => {
+  const w = await world({ grant: true });
+  const issued = await authorize(w, new Browser(w.url));
+
+  const url = await restart(w);
+  const tokens = await exchangeCode({ ...w, url }, new Browser(url), issued.callback!, issued.verifier);
+
+  expect(claimsOf(tokens.id_token)).toMatchObject({ sub: "2", email: "alice@example.com" });
+});
+
+test("a sign-in that was in flight when the server restarted can be finished", async () => {
+  const w = await world({ grant: true });
+  const browser = new Browser(w.url);
+  const started = await authorize(w, browser, {}, { signIn: false });
+  const returnTo = /name="return_to" value="([^"]+)"/.exec(started.html)![1]!.replaceAll("&amp;", "&");
+
+  browser.moveTo(await restart(w));
+  const signin = await browser.request("/signin", form({ email: "alice@example.com", password: PASSWORD, return_to: returnTo }));
+  const done = await browser.follow(signin.headers.get("location")!);
+
+  expect(done.left).toContain("code=");
+});
+
+test("the database never holds a live code or token in the clear", async () => {
+  const w = await world({ grant: true });
+  const browser = new Browser(w.url);
+  const issued = await authorize(w, browser);
+  const tokens = await exchangeCode(w, browser, issued.callback!, issued.verifier);
+  const secrets = [issued.callback!.searchParams.get("code")!, tokens.access_token];
+
+  const rows = openDatabase(w.dbPath).db.prepare("SELECT * FROM oidc_state").all();
+
+  expect(rows.length).toBeGreaterThan(0);
+  for (const secret of secrets) expect(JSON.stringify(rows)).not.toContain(secret);
 });

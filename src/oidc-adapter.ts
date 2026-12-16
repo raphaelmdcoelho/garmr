@@ -1,27 +1,29 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Adapter, AdapterPayload } from "oidc-provider";
-import { open } from "./secret-box.js";
+import { createHash } from "node:crypto";
+import { open, seal } from "./secret-box.js";
 
 /**
- * Storage for node-oidc-provider. `Client` records come from the Client Apps an Admin registered.
- * shortcut: every other model (grants, sessions, codes, tokens) is kept in memory (expired entries are dropped), so a
- * restart signs everyone out and drops in-flight logins; move them into SQLite before running this for real.
+ * Storage for node-oidc-provider. `Client` records come from the Client Apps an Admin registered; every other model
+ * (sessions, grants, codes, tokens) lives in `oidc_state`, payload sealed with the server key, so a restart keeps
+
+ * everyone signed in. Row ids are hashed, since a code or token is its own id. Expired rows are ignored on read and deleted on every write.
  */
+/** Models whose entries are issued under a Grant. */
+const GRANTABLE = ["AccessToken", "AuthorizationCode", "RefreshToken", "DeviceCode", "BackchannelAuthenticationRequest"];
+
 export function createAdapter(db: DatabaseSync, secretKey: Buffer): new (name: string) => Adapter {
-  interface Entry {
-    payload: AdapterPayload;
-    expiresAt?: number;
-  }
-  const memory = new Map<string, Map<string, Entry>>();
-  const live = (e: Entry | undefined) => (e && (e.expiresAt === undefined || e.expiresAt > Date.now()) ? e.payload : undefined);
+  const unseal = (row: { payload_enc: string } | undefined) =>
+    row ? (JSON.parse(open(secretKey, row.payload_enc)) as AdapterPayload) : undefined;
+  const key = (id: string) => createHash("sha256").update(id).digest("hex");
+  const alive = "(expires_at IS NULL OR expires_at > ?)";
 
   return class GarmrAdapter implements Adapter {
-    private store: Map<string, Entry>;
-    constructor(private name: string) {
-      this.store = memory.get(name) ?? memory.set(name, new Map()).get(name)!;
-    }
+    constructor(private name: string) {}
     async find(id: string) {
-      if (this.name !== "Client") return live(this.store.get(id));
+      if (this.name !== "Client") {
+        return unseal(db.prepare(`SELECT payload_enc FROM oidc_state WHERE model = ? AND id = ? AND ${alive}`).get(this.name, key(id), Date.now()) as never);
+      }
       const row = db.prepare("SELECT client_id, secret_enc, redirect_uris FROM client_apps WHERE client_id = ?").get(id) as
         | { client_id: string; secret_enc: string | null; redirect_uris: string }
         | undefined;
@@ -37,24 +39,38 @@ export function createAdapter(db: DatabaseSync, secretKey: Buffer): new (name: s
       };
     }
     async upsert(id: string, payload: AdapterPayload, expiresIn?: number) {
-      for (const [key, entry] of this.store) if (!live(entry)) this.store.delete(key); // keeps memory bounded
-      this.store.set(id, { payload, expiresAt: expiresIn === undefined ? undefined : Date.now() + expiresIn * 1000 });
+      db.prepare("DELETE FROM oidc_state WHERE expires_at <= ?").run(Date.now()); // keeps the table bounded
+      db.prepare(
+        "INSERT OR REPLACE INTO oidc_state (model, id, payload_enc, uid, user_code, grant_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        this.name,
+        key(id),
+        seal(secretKey, JSON.stringify(payload)),
+        payload.uid ?? null,
+        payload.userCode ?? null,
+        payload.grantId ?? null,
+        expiresIn === undefined ? null : Date.now() + expiresIn * 1000,
+      );
     }
     async findByUid(uid: string) {
-      return [...this.store.values()].map(live).find((p) => p?.uid === uid);
+      return unseal(db.prepare(`SELECT payload_enc FROM oidc_state WHERE model = ? AND uid = ? AND ${alive}`).get(this.name, uid, Date.now()) as never);
     }
     async findByUserCode(userCode: string) {
-      return [...this.store.values()].map(live).find((p) => p?.userCode === userCode);
+      return unseal(db.prepare(`SELECT payload_enc FROM oidc_state WHERE model = ? AND user_code = ? AND ${alive}`).get(this.name, userCode, Date.now()) as never);
     }
     async consume(id: string) {
-      const p = live(this.store.get(id));
-      if (p) p.consumed = Math.floor(Date.now() / 1000);
+      const row = db.prepare(`SELECT payload_enc FROM oidc_state WHERE model = ? AND id = ? AND ${alive}`).get(this.name, key(id), Date.now()) as never;
+      const payload = unseal(row);
+      if (!payload) return;
+      payload.consumed = Math.floor(Date.now() / 1000);
+      db.prepare("UPDATE oidc_state SET payload_enc = ? WHERE model = ? AND id = ?").run(seal(secretKey, JSON.stringify(payload)), this.name, key(id));
     }
     async destroy(id: string) {
-      this.store.delete(id);
+      db.prepare("DELETE FROM oidc_state WHERE model = ? AND id = ?").run(this.name, key(id));
     }
     async revokeByGrantId(grantId: string) {
-      for (const [id, e] of this.store) if (e.payload.grantId === grantId) this.store.delete(id);
+      // Only what was issued under the grant: an Interaction or Session may carry the id too and must outlive it.
+      db.prepare(`DELETE FROM oidc_state WHERE grant_id = ? AND model IN (${GRANTABLE.map(() => "?").join(",")})`).run(grantId, ...GRANTABLE);
     }
   };
 }
