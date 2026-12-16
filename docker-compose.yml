@@ -1,3 +1,5 @@
+# No Caddy here: the shared one in rabb-reverse-proxy terminates HTTPS and reaches Garmr over the external
+# "edge" network (create it once with `docker network create edge`). Garmr publishes no ports.
 services:
   garmr:
     build: .
@@ -8,16 +10,12 @@ services:
     volumes:
       - garmr-data:/data
       - ./backups:/backups # nightly backups land here; copy them off this machine yourself
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    ports: ["80:80", "443:443"]
-    environment:
-      GARMR_DOMAIN: ${GARMR_DOMAIN:-localhost}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-    depends_on: [garmr]
+    networks:
+      default:
+      edge:
+        aliases: [garmr]
+networks:
+  edge:
+    external: true
 volumes:
   garmr-data:
-  caddy-data:
