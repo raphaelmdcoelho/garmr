@@ -5,6 +5,7 @@ import { transaction } from "./db.js";
 import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./password.js";
 import { currentUser, endSession, endSessionsFor, startSession } from "./session.js";
 import { FAIL_WINDOW_MS, FailureLimiter, MAX_FAILURES_PER_EMAIL, MAX_FAILURES_PER_IP } from "./rate-limit.js";
+import { page } from "./html.js";
 import { hashToken } from "./tokens.js";
 
 export interface RouteOptions {
@@ -14,21 +15,23 @@ export interface RouteOptions {
   secretKey: Buffer;
 }
 
-const inviteForm = `<!doctype html><title>Garmr</title>
-<h1>Set your password</h1>
-<form method="post"><input type="password" name="password" minlength="${MIN_PASSWORD_LENGTH}" required autofocus>
-<button>Set password</button></form>`;
+const inviteForm = page("Garmr", `<h1>Set your password</h1>
+<form method="post" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="password">Password</label>
+<p class="gr-field__hint" id="password-hint">At least ${MIN_PASSWORD_LENGTH} characters.</p>
+<input class="gr-text-field" id="password" type="password" name="password" minlength="${MIN_PASSWORD_LENGTH}" required autofocus aria-describedby="password-hint"></div>
+<div><button class="gr-button">Set password</button></div></form>`);
 
 const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Only the Launcher and the OIDC interaction may follow a sign-in; anything else (another site, another page) is ignored. */
 export const safeReturnTo = (value: unknown) => (typeof value === "string" && /^(\/|\/interaction\/[\w-]+)$/.test(value) ? value : undefined);
 
-const signinForm = (returnTo?: string) => `<!doctype html><title>Garmr</title>
-<h1>Sign in</h1>
-<form method="post"><input type="email" name="email" required autofocus>
-<input type="password" name="password" required>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<button>Sign in</button></form>
-<p><button id="passkey" type="button">Sign in with a passkey</button> <span id="msg"></span></p>
+const signinForm = (returnTo?: string) => page("Garmr", `<h1>Sign in</h1>
+<form method="post" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="email">Email</label>
+<input class="gr-text-field" id="email" type="email" name="email" required autofocus></div>
+<div class="gr-field"><label class="gr-field__label" for="password">Password</label>
+<input class="gr-text-field" id="password" type="password" name="password" required></div>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<div><button class="gr-button">Sign in</button></div></form>
+<div class="gr-cluster"><button class="gr-button" data-variant="secondary" id="passkey" type="button">Sign in with a passkey</button> <span id="msg" role="status"></span></div>
 <script src="/assets/webauthn.js"></script>
 <script>
 document.getElementById("passkey").onclick = async () => {
@@ -48,7 +51,7 @@ document.getElementById("passkey").onclick = async () => {
     msg.textContent = "Passkey sign-in was cancelled or is not supported here.";
   }
 };
-</script>`;
+</script>`);
 
 export const tooMany = (reply: FastifyReply, ms: number) =>
   reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");

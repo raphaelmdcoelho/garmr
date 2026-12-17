@@ -52,7 +52,7 @@ test("a different User signing in gets their own identity, not the one the provi
 test("the Launcher has a Sign out button that ends the session and returns to sign-in", async () => {
   const w = await world({ grant: true });
   const launcher = await (await fetch(`${w.url}/`, { headers: { cookie: w.aliceCookie } })).text();
-  expect(launcher).toMatch(/<form method="post" action="\/signout"><button>Sign out<\/button><\/form>/);
+  expect(launcher).toMatch(/<form method="post" action="\/signout"><button[^>]*>Sign out<\/button><\/form>/);
 
   const out = await fetch(`${w.url}/signout`, { method: "POST", headers: { cookie: w.aliceCookie }, redirect: "manual" });
 

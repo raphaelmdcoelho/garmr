@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { createUser, reissueInvite } from "./admin.js";
 import { accessFor, setAccess } from "./access.js";
 import { latestAudit } from "./audit.js";
-import { escapeHtml } from "./html.js";
+import { escapeHtml, page as layout } from "./html.js";
 import { createClient, deleteClient, listClients, updateClient } from "./clients.js";
 import type { RouteOptions } from "./routes.js";
 import { currentUser } from "./session.js";
@@ -27,7 +27,7 @@ function parseClientForm(body: { name?: string; redirect_uris?: string } | undef
   return { name, uris };
 }
 
-const page = (body: string) => `<!doctype html><title>Garmr admin</title>${body}`;
+const page = (body: string) => layout("Garmr admin", body);
 
 /** Every route registered here is Admin-only, same-origin for writes, and never cached. */
 export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, { now, baseUrl, secretKey }: RouteOptions) {
@@ -61,14 +61,16 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const users = db.prepare("SELECT id, email, is_admin, password_hash IS NOT NULL AS has_password FROM users ORDER BY id").all();
       const rows = users
         .map(
-          (u) => `<li>${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.has_password ? "" : " — invited"}
-<form method="post" action="/admin/users/${u.id}/invite" style="display:inline"><button>Re-issue Invite</button></form></li>`,
+          (u) => `<li class="gr-cluster" data-justify="between">${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.has_password ? "" : " — invited"}
+<form method="post" action="/admin/users/${u.id}/invite"><button class="gr-button" data-variant="secondary">Re-issue Invite</button></form></li>`,
         )
         .join("");
       return reply.type("text/html").send(
-        page(`<h1>Users</h1><ul>${rows}</ul>
+        page(`<h1>Users</h1><ul class="gr-stack">${rows}</ul>
 <h2>Create a User</h2>
-<form method="post" action="/admin/users"><input type="email" name="email" required><button>Create</button></form>`),
+<form method="post" action="/admin/users" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-email">Email</label>
+<input class="gr-text-field" id="new-email" type="email" name="email" required></div><div><button class="gr-button">Create</button></div></form>
+<p><a href="/admin/clients">Client Apps</a> · <a href="/admin/access">Access</a> · <a href="/admin/audit">Audit log</a> · <a href="/">Launcher</a></p>`),
       );
     });
 
@@ -92,16 +94,22 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 
     admin.get("/admin/clients", async (_req, reply) => {
       const rows = listClients(db)
-        .map((c) => `<li>${escapeHtml(c.name)} <code>${escapeHtml(c.clientId)}</code>${c.hasSecret ? "" : " <strong>has no usable secret: delete it and register it again</strong>"}
-<form method="post" action="/admin/clients/${c.id}"><input name="name" value="${escapeHtml(c.name)}" required>
-<textarea name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea><button>Save</button></form>
-<form method="post" action="/admin/clients/${c.id}/delete"><button>Delete</button></form></li>`)
+        .map((c) => `<li class="gr-card"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(c.name)}</h3> <code>${escapeHtml(c.clientId)}</code></div>
+<div class="gr-card__body gr-stack">${c.hasSecret ? "" : "<strong>has no usable secret: delete it and register it again</strong>"}
+<form method="post" action="/admin/clients/${c.id}" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="name-${c.id}">Name</label>
+<input class="gr-text-field" id="name-${c.id}" name="name" value="${escapeHtml(c.name)}" required></div>
+<div class="gr-field"><label class="gr-field__label" for="uris-${c.id}">Redirect URLs, one per line</label>
+<textarea class="gr-text-field" id="uris-${c.id}" name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea></div><div><button class="gr-button">Save</button></div></form></div>
+<form method="post" action="/admin/clients/${c.id}/delete" class="gr-card__footer"><button class="gr-button" data-variant="danger">Delete</button></form></li>`)
         .join("");
       return reply.type("text/html").send(
-        page(`<h1>Client Apps</h1><ul>${rows}</ul>
+        page(`<h1>Client Apps</h1><ul class="gr-stack">${rows}</ul>
 <h2>Register a Client App</h2>
-<form method="post" action="/admin/clients"><input name="name" required>
-<textarea name="redirect_uris" required placeholder="One redirect URL per line"></textarea><button>Register</button></form>`),
+<form method="post" action="/admin/clients" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-name">Name</label>
+<input class="gr-text-field" id="new-name" name="name" required></div>
+<div class="gr-field"><label class="gr-field__label" for="new-uris">Redirect URLs, one per line</label>
+<textarea class="gr-text-field" id="new-uris" name="redirect_uris" required></textarea></div><div><button class="gr-button">Register</button></div></form>
+<p><a href="/admin/users">Back to Users</a></p>`),
       );
     });
 
@@ -138,13 +146,13 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         .map((u) => {
           const allowed = accessFor(db, Number(u.id));
           const boxes = apps
-            .map((a) => `<label><input type="checkbox" name="app_${a.id}"${allowed.has(a.id) ? " checked" : ""}> ${escapeHtml(a.name)}</label>`)
+            .map((a) => `<label class="gr-checkbox-label"><input class="gr-checkbox" type="checkbox" name="app_${a.id}"${allowed.has(a.id) ? " checked" : ""}><span>${escapeHtml(a.name)}</span></label>`)
             .join(" ");
-          return `<form method="post" action="/admin/users/${u.id}/access"><strong>${escapeHtml(String(u.email))}</strong> ${boxes} <button>Save</button></form>`;
+          return `<form method="post" action="/admin/users/${u.id}/access" class="gr-card"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(String(u.email))}</h3></div><div class="gr-card__body gr-cluster">${boxes}</div><div class="gr-card__footer"><button class="gr-button">Save</button></div></form>`;
         })
         .join("");
       return reply.type("text/html").send(
-        page(`<h1>Access</h1>${apps.length ? forms : "<p>No Client Apps registered yet.</p>"}<p><a href="/admin/users">Back to Users</a></p>`),
+        page(`<h1>Access</h1>${apps.length ? `<div class="gr-stack">${forms}</div>` : "<p>No Client Apps registered yet.</p>"}<p><a href="/admin/users">Back to Users</a></p>`),
       );
     });
 

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import { escapeHtml } from "./html.js";
+import { escapeHtml, page } from "./html.js";
 import { authenticationOptions, listPasskeys, registerPasskey, registrationOptions, relyingParty, removePasskey, verifyPasskeySignIn } from "./passkeys.js";
 import { FAIL_WINDOW_MS, FailureLimiter, MAX_FAILURES_PER_IP } from "./rate-limit.js";
 import { safeReturnTo, tooMany, type RouteOptions } from "./routes.js";
@@ -58,10 +58,12 @@ export function registerPasskeyRoutes(server: FastifyInstance, db: DatabaseSync,
 
     account.get("/account/passkeys", async (req, reply) => {
       const rows = listPasskeys(db, me(req).id)
-        .map((p) => `<li>${escapeHtml(p.label)} <form method="post" action="/account/passkeys/${encodeURIComponent(p.id)}/delete" style="display:inline"><button>Remove</button></form></li>`)
+        .map((p) => `<li>${escapeHtml(p.label)} <form method="post" action="/account/passkeys/${encodeURIComponent(p.id)}/delete" style="display:inline"><button class="gr-button" data-variant="danger">Remove</button></form></li>`)
         .join("");
-      return reply.type("text/html").send(`<!doctype html><title>Garmr</title><h1>Passkeys</h1><ul>${rows}</ul>
-<p><input id="label" placeholder="Name, e.g. Laptop" maxlength="100"> <button id="add" type="button">Add a passkey</button> <span id="msg"></span></p>
+      return reply.type("text/html").send(page("Garmr", `<h1>Passkeys</h1><ul class="gr-stack">${rows}</ul>
+<div class="gr-field"><label class="gr-field__label" for="label">Name</label>
+<input class="gr-text-field" id="label" placeholder="e.g. Laptop" maxlength="100"></div>
+<div class="gr-cluster"><button class="gr-button" id="add" type="button">Add a passkey</button> <span id="msg" role="status"></span></div>
 <p><a href="/">Back</a></p>
 <script src="/assets/webauthn.js"></script>
 <script>
@@ -81,7 +83,7 @@ document.getElementById("add").onclick = async () => {
     msg.textContent = "Adding a passkey was cancelled or is not supported here.";
   }
 };
-</script>`);
+</script>`));
     });
 
     account.post<{ Params: { id: string } }>("/account/passkeys/:id/delete", async (req, reply) =>

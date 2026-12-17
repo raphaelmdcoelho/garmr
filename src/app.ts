@@ -4,6 +4,7 @@ import type { Clock } from "./clock.js";
 import { openDatabase } from "./db.js";
 import { registerAdminRoutes } from "./admin-routes.js";
 import { parseSecretKey } from "./secret-box.js";
+import { registerAssets } from "./assets.js";
 import { registerPasskeyRoutes } from "./passkey-routes.js";
 import { registerLauncher } from "./launcher.js";
 import { registerOidc } from "./oidc.js";
@@ -39,6 +40,7 @@ export async function startApp(opts: StartOptions): Promise<RunningApp> {
     baseUrl: opts.baseUrl ?? "http://localhost:3000",
     secretKey: parseSecretKey(opts.secretKey),
   };
+  registerAssets(server);
   registerRoutes(server, db, routeOptions);
   registerAdminRoutes(server, db, routeOptions);
   registerPasskeyRoutes(server, db, routeOptions);
