@@ -122,7 +122,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         page(`<h1>${escapeHtml(name)} registered</h1>
 <p>Client ID: <code>${escapeHtml(clientId)}</code></p>
 <p>Client secret, shown only now: <code id="client-secret">${escapeHtml(secret)}</code></p>
-<p><a href="/admin/clients">Back to Client Apps</a></p>`),
+<p><a href="/admin/access">Grant Users access to it</a> · <a href="/admin/clients">Back to Client Apps</a></p>`),
       );
     });
 

@@ -76,3 +76,12 @@ test("an app that predates encrypted secrets is flagged for the Admin and kept o
   expect(admin).toMatch(/Notes[\s\S]*register it again/);
   expect(admin).not.toMatch(/Wiki[^<]*<code>[^<]*<\/code>\s*[^<]*register it again/);
 });
+
+test("only an Admin sees the admin links on the Launcher", async () => {
+  const { url, adminCookie, launcher } = await world();
+
+  const asAdmin = await (await fetch(`${url}/`, { headers: { cookie: adminCookie } })).text();
+
+  expect(asAdmin).toContain('href="/admin/access"');
+  expect(await launcher()).not.toContain("/admin/");
+});
