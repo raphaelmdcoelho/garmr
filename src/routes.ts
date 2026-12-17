@@ -31,6 +31,7 @@ const signinForm = (returnTo?: string) => page("Garmr", `<h1>Sign in</h1>
 <input class="gr-text-field" id="email" type="email" name="email" required autofocus></div>
 <div class="gr-field"><label class="gr-field__label" for="password">Password</label>
 <input class="gr-text-field" id="password" type="password" name="password" required></div>${returnTo ? `<input type="hidden" name="return_to" value="${escapeAttr(returnTo)}">` : ""}<div><button class="gr-button">Sign in</button></div></form>
+<p><a href="/forgot-password">Forgot password?</a></p>
 <div class="gr-cluster"><button class="gr-button" data-variant="secondary" id="passkey" type="button">Sign in with a passkey</button> <span id="msg" role="status"></span></div>
 <script src="/assets/webauthn.js"></script>
 <script>
@@ -114,6 +115,11 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
       if (!redeemed) return notFound(req, reply);
       return reply.type("text/html").send("Password set. You can now sign in.");
     },
+  );
+
+  // No email delivery exists, so recovery is an Admin issuing a new Invite link (an Admin who is locked out uses the CLI's reset-password).
+  server.get("/forgot-password", async (_req, reply) =>
+    reply.type("text/html").send(page("Garmr", `<h1>Forgot your password?</h1><p>Ask a Garmr admin to re-issue your invite. They will send you a single-use link to set a new password.</p><p><a href="/signin">Back to sign in</a></p>`)),
   );
 
   server.get<{ Querystring: { return_to?: string } }>("/signin", async (req, reply) =>

@@ -101,3 +101,10 @@ test("create-admin refuses an email that already exists", async () => {
   const { db } = await setup("admin@example.com");
   expect(() => createAdmin(db, "ADMIN@example.com")).toThrow();
 });
+
+test("the sign-in page links to a Forgot password page that says to ask an admin", async () => {
+  const { url } = await setup();
+
+  expect(await (await fetch(`${url}/signin`)).text()).toContain('href="/forgot-password"');
+  expect(await (await fetch(`${url}/forgot-password`)).text()).toContain("Ask a Garmr admin");
+});
