@@ -70,7 +70,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <h2>Create a User</h2>
 <form method="post" action="/admin/users" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-email">Email</label>
 <input class="gr-text-field" id="new-email" type="email" name="email" required></div><div><button class="gr-button">Create</button></div></form>
-<p><a href="/admin/clients">Client Apps</a> · <a href="/admin/access">Access</a> · <a href="/admin/audit">Audit log</a> · <a href="/">Launcher</a></p>`),
+<p><a href="/admin/clients">Client Apps</a> · <a href="/admin/access">Access</a> · <a href="/admin/audit">Audit log</a> · <a href="/admin/help">Help</a> · <a href="/">Launcher</a></p>`),
       );
     });
 
@@ -161,6 +161,29 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       if (!setAccess(db, Number(req.params.id), ids, actor(req), now)) return reply.code(404).send("No such User");
       return reply.redirect("/admin/access", 303);
     });
+
+    admin.get("/admin/help", async (_req, reply) =>
+      reply.type("text/html").send(
+        page(`<h1>Admin help</h1>
+<h2>Add a new User</h2>
+<ol><li>Open <a href="/admin/users">Users</a> and fill in "Create a User" with their email.</li><li>Send them the single-use link shown (valid 7 days). They open it and set a password.</li></ol>
+<h2>Give a User access to an app</h2>
+<ol><li>Register the app at <a href="/admin/clients">Client Apps</a> (keep the client secret, it is shown once).</li><li>Open <a href="/admin/access">Access</a>, tick the app on the User's card and press Save.</li></ol>
+<h2>A User forgot their password</h2>
+<ol><li>Open <a href="/admin/users">Users</a> and press "Re-issue Invite" next to them.</li><li>Send them the new link. Using it sets a new password, ends their sessions and deletes their passkeys.</li></ol>
+<h2>Create another Admin</h2>
+<p>Only the server command can create an Admin. On the server:</p>
+<pre><code>cd /opt/garmr
+docker compose exec garmr node dist/cli.js create-admin &lt;email&gt;</code></pre>
+<p>It prints a single-use link for the new Admin to set a password. The email must not already be a User.</p>
+<h2>An Admin forgot their password (you are locked out)</h2>
+<p>You can't use this page, so run on the server:</p>
+<pre><code>cd /opt/garmr
+docker compose exec garmr node dist/cli.js reset-password &lt;admin-email&gt;</code></pre>
+<p>Open the printed link, set a new password, then sign in. Your passkeys are deleted and you register new ones at <a href="/account/passkeys">Passkeys</a>.</p>
+<p><a href="/admin/users">Back to Users</a></p>`),
+      ),
+    );
 
     admin.get("/admin/audit", async (_req, reply) => {
       const rows = latestAudit(db)

@@ -240,3 +240,11 @@ test("deleting a Client App drops its grants, even if its id is reused", async (
   expect(db.prepare("SELECT id FROM client_apps").all()).toEqual([{ id: 1 }]); // the id really was reused
   expect(hasAccess(db, 2, 1)).toBe(false);
 });
+
+test("the Admin help page explains the server commands, and is Admin-only", async () => {
+  const { url, adminCookie } = await setup();
+
+  const help = await fetch(`${url}/admin/help`, { headers: { cookie: adminCookie } });
+  expect(await help.text()).toContain("cli.js reset-password");
+  expect((await fetch(`${url}/admin/help`)).status).toBe(401);
+});
