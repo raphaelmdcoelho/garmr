@@ -10,3 +10,29 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to VPS
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id && chmod 600 ~/.ssh/id
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          OPTS="-i $HOME/.ssh/id -p $PORT"
+          # .env (GARMR_DOMAIN, GARMR_SECRET_KEY) and backups/ live only on the VPS. src/ is emptied first so deleted files do not linger in the image.
+          git archive HEAD | ssh $OPTS "$TARGET" \
+            'cd /opt/garmr && test -f .env && rm -rf src && tar -xf -'
+          ssh $OPTS "$TARGET" \
+            "(docker network create edge 2>/dev/null || true) && cd /opt/garmr && docker compose up -d --build && docker image prune -f"
+          # Fail the job if Garmr does not answer /health from inside its container.
+          ssh $OPTS "$TARGET" "cd /opt/garmr && for i in 1 2 3 4 5 6 7 8 9 10; do docker compose exec -T garmr node -e \"fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\" && exit 0; sleep 3; done; docker compose logs --tail 30 garmr; exit 1"
