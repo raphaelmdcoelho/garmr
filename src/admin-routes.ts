@@ -74,8 +74,10 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <p><code>${escapeHtml(base + path)}</code></p><p><a href="/admin/users">Back to Users</a></p>`,
       );
 
-    admin.get("/admin/users", async (_req, reply) => {
-      const users = db.prepare("SELECT id, email, is_admin, password_hash IS NOT NULL AS has_password FROM users ORDER BY id").all();
+    admin.get<{ Querystring: { q?: string } }>("/admin/users", async (req, reply) => {
+      const q = (typeof req.query.q === "string" ? req.query.q : "").trim().slice(0, 100);
+      const users = db.prepare(`SELECT id, email, is_admin, password_hash IS NOT NULL AS has_password FROM users
+        WHERE ?1 = '' OR instr(lower(email), lower(?1)) > 0 OR instr(lower(COALESCE(name, '')), lower(?1)) > 0 ORDER BY id`).all({ 1: q });
       const rows = users
         .map(
           (u) => `<li class="gr-cluster" data-justify="between">${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.has_password ? "" : " — invited"}
@@ -83,7 +85,10 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         )
         .join("");
       return reply.type("text/html").send(
-        page(`<h1>Users</h1><ul class="gr-stack">${rows}</ul>
+        page(`<h1>Users</h1>
+<form method="get" action="/admin/users" class="gr-cluster" role="search"><div class="gr-field"><label class="gr-field__label" for="user-search">Search by email or name</label>
+<input class="gr-text-field" id="user-search" type="search" name="q" value="${escapeHtml(q)}" autofocus></div><div><button class="gr-button" data-variant="secondary">Search</button>${q ? ' <a href="/admin/users">Clear</a>' : ""}</div></form>
+<ul class="gr-stack">${rows || "<li>No Users match.</li>"}</ul>
 <h2>Create a User</h2>
 <form method="post" action="/admin/users" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-email">Email</label>
 <input class="gr-text-field" id="new-email" type="email" name="email" required></div><div><button class="gr-button">Create</button></div></form>

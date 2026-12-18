@@ -248,3 +248,21 @@ test("the Admin help page explains the server commands, and is Admin-only", asyn
   expect(await help.text()).toContain("cli.js reset-password");
   expect((await fetch(`${url}/admin/help`)).status).toBe(401);
 });
+
+test("the Users page can be searched by email or name, ignoring case, and escapes what was typed", async () => {
+  const { url, adminCookie, dbPath } = await setup();
+  await createUser(url, adminCookie, "alice@example.com");
+  await createUser(url, adminCookie, "suzel.s@example.com");
+  const db = openDatabase(dbPath).db;
+  db.prepare("UPDATE users SET name = 'Suzel Souza' WHERE email = 'suzel.s@example.com'").run();
+  const search = async (q: string) => await (await fetch(`${url}/admin/users?q=${encodeURIComponent(q)}`, { headers: { cookie: adminCookie } })).text();
+
+  const byEmail = await search("ALICE");
+  expect(byEmail).toContain("alice@example.com");
+  expect(byEmail).not.toContain("suzel.s@example.com");
+  expect(await search("souza")).toContain("suzel.s@example.com");
+  expect(await search("nobody")).toContain("No Users match.");
+  expect(await search("%")).toContain("No Users match."); // a wildcard is plain text, not a pattern
+  expect(await search('"><script>')).not.toContain("<script>");
+  expect(await search("")).toContain("alice@example.com");
+});
