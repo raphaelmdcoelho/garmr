@@ -78,3 +78,16 @@ test("login and logout URLs must belong to the app's own origin", async () => {
     expect(res.status).toBe(400);
   }
 });
+
+test("leaving one app ends the Garmr session and lands on sign-in, without telling any app", async () => {
+  const app = await fakeApp();
+  const w = await world("/auth/backchannel-logout", app);
+  app.calls.length = 0;
+
+  const out = await fetch(`${w.url}/logout`, { headers: { cookie: w.aliceCookie }, redirect: "manual" });
+
+  expect(out.status).toBe(303);
+  expect(out.headers.get("location")).toBe("/signin");
+  expect((await fetch(`${w.url}/me`, { headers: { cookie: w.aliceCookie } })).status).toBe(401);
+  expect(app.calls).toEqual([]);
+});

@@ -155,6 +155,14 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now,
     return reply.redirect("/signin", 303);
   });
 
+  // A Client App sends its own User here after ending its own session: Garmr's session ends too, so the app needs a real
+  // sign-in next time, but the other apps are not told and keep theirs. (POST /signout above is "sign out everywhere".)
+  // shortcut: a GET, so any page can log a User out of Garmr (a nuisance, not a breach); make it a POST with a form if that matters.
+  server.get("/logout", async (req, reply) => {
+    endSession(db, req, reply);
+    return reply.redirect("/signin", 303);
+  });
+
   server.get("/me", async (req, reply) => {
     const user = currentUser(db, req, now);
     if (!user) return reply.code(401).send({ error: "not signed in" });
