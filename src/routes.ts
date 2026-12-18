@@ -6,6 +6,7 @@ import { dummyHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "./
 import { currentUser, endSession, endSessionsFor, startSession } from "./session.js";
 import { FAIL_WINDOW_MS, FailureLimiter, MAX_FAILURES_PER_EMAIL, MAX_FAILURES_PER_IP } from "./rate-limit.js";
 import { page } from "./html.js";
+import { notifyLogout } from "./logout-notify.js";
 import { hashToken } from "./tokens.js";
 
 export interface RouteOptions {
@@ -57,7 +58,7 @@ document.getElementById("passkey").onclick = async () => {
 export const tooMany = (reply: FastifyReply, ms: number) =>
   reply.code(429).header("retry-after", Math.ceil(ms / 1000)).send("Too many attempts, try again later");
 
-export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now }: RouteOptions) {
+export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now, secretKey }: RouteOptions) {
   server.addContentTypeParser(
     "application/x-www-form-urlencoded",
     { parseAs: "string" },
@@ -105,14 +106,15 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
             "UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
           )
           .get(now(), tokenHash, now());
-        if (!consumed) return false;
+        if (!consumed) return undefined;
         const userId = consumed.user_id as number;
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
         endSessionsFor(db, userId);
         db.prepare("DELETE FROM passkeys WHERE user_id = ?").run(userId); // a reset replaces every credential, not just the password
-        return true;
+        return userId;
       });
       if (!redeemed) return notFound(req, reply);
+      await notifyLogout(db, secretKey, redeemed); // a reset ends the User's sessions in the apps as well
       return reply.type("text/html").send("Password set. You can now sign in.");
     },
   );
@@ -147,7 +149,9 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now 
   });
 
   server.post("/signout", async (req, reply) => {
+    const user = currentUser(db, req, now);
     endSession(db, req, reply);
+    if (user) await notifyLogout(db, secretKey, user.id); // Client Apps end their own sessions too
     return reply.redirect("/signin", 303);
   });
 

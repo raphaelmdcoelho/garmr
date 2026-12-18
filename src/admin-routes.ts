@@ -19,13 +19,30 @@ const isValidRedirectUri = (s: string) => {
 };
 
 /** Reads and validates the Client App form: returns the fields, or an error message. */
-function parseClientForm(body: { name?: string; redirect_uris?: string } | undefined) {
+type ClientBody = { name?: string; redirect_uris?: string; login_url?: string; logout_url?: string };
+function parseClientForm(body: ClientBody | undefined) {
   const name = (body?.name ?? "").trim();
   const uris = (body?.redirect_uris ?? "").split(/\s+/).filter(Boolean);
   if (!name || name.length > 100) return "Invalid name";
   if (!uris.length || !uris.every(isValidRedirectUri)) return "Invalid redirect URL";
-  return { name, uris };
+  // Both must stay on the app's own origin: the logout notice carries the app's credentials, and the Launcher must not point elsewhere.
+  const origins = new Set(uris.map((u) => new URL(u).origin));
+  const optionalUrl = (raw: string | undefined) => {
+    const v = (raw ?? "").trim();
+    return !v ? null : isValidRedirectUri(v) && origins.has(new URL(v).origin) ? v : undefined;
+  };
+  const loginUrl = optionalUrl(body?.login_url);
+  const logoutUrl = optionalUrl(body?.logout_url);
+  if (loginUrl === undefined) return "Invalid login URL: it must be on the same origin as a redirect URL";
+  if (logoutUrl === undefined) return "Invalid logout URL: it must be on the same origin as a redirect URL";
+  return { name, uris, urls: { loginUrl, logoutUrl } };
 }
+
+const urlFields = (prefix: string, loginUrl: string | null, logoutUrl: string | null) =>
+  `<div class="gr-field"><label class="gr-field__label" for="${prefix}-login">Login URL (optional): the Launcher opens the app here</label>
+<input class="gr-text-field" id="${prefix}-login" name="login_url" value="${escapeHtml(loginUrl ?? "")}"></div>
+<div class="gr-field"><label class="gr-field__label" for="${prefix}-logout">Logout URL (optional): Garmr tells the app here when someone signs out</label>
+<input class="gr-text-field" id="${prefix}-logout" name="logout_url" value="${escapeHtml(logoutUrl ?? "")}"></div>`;
 
 const page = (body: string) => layout("Garmr admin", body);
 
@@ -99,7 +116,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <form method="post" action="/admin/clients/${c.id}" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="name-${c.id}">Name</label>
 <input class="gr-text-field" id="name-${c.id}" name="name" value="${escapeHtml(c.name)}" required></div>
 <div class="gr-field"><label class="gr-field__label" for="uris-${c.id}">Redirect URLs, one per line</label>
-<textarea class="gr-text-field" id="uris-${c.id}" name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea></div><div><button class="gr-button">Save</button></div></form></div>
+<textarea class="gr-text-field" id="uris-${c.id}" name="redirect_uris" required>${escapeHtml(c.redirectUris.join("\n"))}</textarea></div>${urlFields(`c${c.id}`, c.loginUrl, c.logoutUrl)}<div><button class="gr-button">Save</button></div></form></div>
 <form method="post" action="/admin/clients/${c.id}/delete" class="gr-card__footer"><button class="gr-button" data-variant="danger">Delete</button></form></li>`)
         .join("");
       return reply.type("text/html").send(
@@ -108,16 +125,16 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <form method="post" action="/admin/clients" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-name">Name</label>
 <input class="gr-text-field" id="new-name" name="name" required></div>
 <div class="gr-field"><label class="gr-field__label" for="new-uris">Redirect URLs, one per line</label>
-<textarea class="gr-text-field" id="new-uris" name="redirect_uris" required></textarea></div><div><button class="gr-button">Register</button></div></form>
+<textarea class="gr-text-field" id="new-uris" name="redirect_uris" required></textarea></div>${urlFields("new", null, null)}<div><button class="gr-button">Register</button></div></form>
 <p><a href="/admin/users">Back to Users</a></p>`),
       );
     });
 
-    admin.post<{ Body: { name?: string; redirect_uris?: string } }>("/admin/clients", async (req, reply) => {
+    admin.post<{ Body: ClientBody }>("/admin/clients", async (req, reply) => {
       const form = parseClientForm(req.body);
       if (typeof form === "string") return reply.code(400).send(form);
-      const { name, uris } = form;
-      const { clientId, secret } = createClient(db, name, uris, actor(req), secretKey, now);
+      const { name, uris, urls } = form;
+      const { clientId, secret } = createClient(db, name, uris, urls, actor(req), secretKey, now);
       return reply.type("text/html").send(
         page(`<h1>${escapeHtml(name)} registered</h1>
 <p>Client ID: <code>${escapeHtml(clientId)}</code></p>
@@ -126,10 +143,10 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       );
     });
 
-    admin.post<{ Params: { id: string }; Body: { name?: string; redirect_uris?: string } }>("/admin/clients/:id", async (req, reply) => {
+    admin.post<{ Params: { id: string }; Body: ClientBody }>("/admin/clients/:id", async (req, reply) => {
       const form = parseClientForm(req.body);
       if (typeof form === "string") return reply.code(400).send(form);
-      if (!updateClient(db, Number(req.params.id), form.name, form.uris, actor(req), now)) return reply.code(404).send("No such Client App");
+      if (!updateClient(db, Number(req.params.id), form.name, form.uris, form.urls, actor(req), now)) return reply.code(404).send("No such Client App");
       return reply.redirect("/admin/clients", 303);
     });
 
@@ -168,7 +185,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <h2>Add a new User</h2>
 <ol><li>Open <a href="/admin/users">Users</a> and fill in "Create a User" with their email.</li><li>Send them the single-use link shown (valid 7 days). They open it and set a password.</li></ol>
 <h2>Give a User access to an app</h2>
-<ol><li>Register the app at <a href="/admin/clients">Client Apps</a> (keep the client secret, it is shown once).</li><li>Open <a href="/admin/access">Access</a>, tick the app on the User's card and press Save.</li></ol>
+<ol><li>Register the app at <a href="/admin/clients">Client Apps</a> (keep the client secret, it is shown once). Fill in the app's login URL and logout URL too: the Launcher opens the app through the first, and Garmr tells the app about sign-outs through the second.</li><li>Open <a href="/admin/access">Access</a>, tick the app on the User's card and press Save.</li></ol>
 <h2>A User forgot their password</h2>
 <ol><li>Open <a href="/admin/users">Users</a> and press "Re-issue Invite" next to them.</li><li>Send them the new link. Using it sets a new password, ends their sessions and deletes their passkeys.</li></ol>
 <h2>Create another Admin</h2>

@@ -61,7 +61,7 @@ test("the Launcher has a Sign out button that ends the session and returns to si
   expect((await fetch(`${w.url}/me`, { headers: { cookie: w.aliceCookie } })).status).toBe(401);
 });
 
-test("Garmr offers no single, front-channel or back-channel logout", async () => {
+test("Garmr advertises no OIDC logout (its notices to apps are its own, see logout-notify.ts)", async () => {
   const w = await world({ grant: true });
 
   const doc = await (await fetch(`${w.url}/oidc/.well-known/openid-configuration`, {
