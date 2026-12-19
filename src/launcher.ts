@@ -25,6 +25,6 @@ export function registerLauncher(server: FastifyInstance, db: DatabaseSync, { no
     return reply
       .header("cache-control", "no-store")
       .type("text/html")
-      .send(page("Garmr", `<h1>Your apps</h1>${apps.length ? `<ul class="gr-grid">${links}</ul>` : "<p>You don't have access to any apps yet. Ask an admin.</p>"}${admin}<div class="gr-cluster"><a href="/account/passkeys">Passkeys</a><form method="post" action="/signout"><button class="gr-button" data-variant="secondary">Sign out</button></form></div>`));
+      .send(page("Garmr", `<h1>Your apps</h1>${apps.length ? `<ul class="gr-grid">${links}</ul>` : "<p>You don't have access to any apps yet. Ask an admin.</p>"}${admin}<div class="gr-cluster"><a href="/account/passkeys">Passkeys</a><form method="post" action="/signout"><button class="gr-button" data-variant="secondary">Sign out</button></form></div>`, user.name || user.email));
   });
 }
