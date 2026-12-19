@@ -87,7 +87,7 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         .join("");
       return reply.type("text/html").send(
         page(`<h1>Users</h1>
-<form method="get" action="/admin/users" class="gr-cluster" role="search"><div class="gr-field"><label class="gr-field__label" for="user-search">Search by email or name</label>
+<form method="get" action="/admin/users" class="gr-cluster" style="align-items:flex-end" role="search"><div class="gr-field"><label class="gr-field__label" for="user-search">Search by email or name</label>
 <input class="gr-text-field" id="user-search" type="search" name="q" value="${escapeHtml(q)}" autofocus></div><div><button class="gr-button" data-variant="secondary">Search</button>${q ? ' <a href="/admin/users">Clear</a>' : ""}</div></form>
 <ul class="gr-stack">${rows || "<li>No Users match.</li>"}</ul>
 <h2>Create a User</h2>
@@ -120,11 +120,17 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       return reply.redirect("/admin/users", 303);
     });
 
-    admin.get<{ Querystring: { q?: string } }>("/admin/clients", async (req, reply) => {
+    admin.get<{ Querystring: { q?: string; page?: string } }>("/admin/clients", async (req, reply) => {
       const q = (typeof req.query.q === "string" ? req.query.q : "").trim().slice(0, 100);
-      const rows = listClients(db)
-        .filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))
-        .map((c) => `<li class="gr-card" style="flex:0 0 100%;scroll-snap-align:start"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(c.name)}</h3> <code>${escapeHtml(c.clientId)}</code></div>
+      const matches = listClients(db).filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
+      // The carousel shows one Client App per page; grass-ds has no carousel, so its pagination is the control.
+      const page_ = Math.min(Math.max(Number.parseInt(String(req.query.page), 10) || 1, 1), matches.length || 1);
+      const apps = matches.slice(page_ - 1, page_);
+      const href = (n: number) => `/admin/clients?${new URLSearchParams({ ...(q && { q }), page: String(n) })}`;
+      const step = (label: string, n: number, on: boolean) => `<li class="gr-pagination__item"><a class="gr-pagination__link"${on ? ` href="${href(n)}"` : ' aria-disabled="true"'}>${label}</a></li>`;
+      const pager = `<nav class="gr-pagination" aria-label="Client Apps"><ul class="gr-pagination__list">${step("Previous", page_ - 1, page_ > 1)}${matches.map((_, i) => `<li class="gr-pagination__item"><a class="gr-pagination__link" href="${href(i + 1)}"${i + 1 === page_ ? ' aria-current="page"' : ""}>${i + 1}</a></li>`).join("")}${step("Next", page_ + 1, page_ < matches.length)}</ul></nav>`;
+      const rows = apps
+        .map((c) => `<li class="gr-card"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(c.name)}</h3> <code>${escapeHtml(c.clientId)}</code></div>
 <div class="gr-card__body gr-stack">${c.hasSecret ? "" : "<strong>has no usable secret: delete it and register it again</strong>"}
 <form method="post" action="/admin/clients/${c.id}" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="name-${c.id}">Name</label>
 <input class="gr-text-field" id="name-${c.id}" name="name" value="${escapeHtml(c.name)}" required></div>
@@ -134,18 +140,9 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
         .join("");
       return reply.type("text/html").send(
         page(`<h1>Client Apps</h1>
-<form method="get" action="/admin/clients" class="gr-cluster" role="search"><div class="gr-field"><label class="gr-field__label" for="client-search">Search by name</label>
+<form method="get" action="/admin/clients" class="gr-cluster" style="align-items:flex-end" role="search"><div class="gr-field"><label class="gr-field__label" for="client-search">Search by name</label>
 <input class="gr-text-field" id="client-search" type="search" name="q" value="${escapeHtml(q)}"></div><div><button class="gr-button" data-variant="secondary">Search</button>${q ? ' <a href="/admin/clients">Clear</a>' : ""}</div></form>
-${rows ? `<div class="gr-cluster"><button type="button" class="gr-button" data-variant="secondary" id="car-prev" aria-label="Previous Client App">‹</button><span id="car-pos" aria-live="polite"></span><button type="button" class="gr-button" data-variant="secondary" id="car-next" aria-label="Next Client App">›</button></div>
-<ul id="car" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:1rem">${rows}</ul>
-<script>
-const car=document.getElementById("car"),pos=document.getElementById("car-pos"),n=car.children.length;
-const idx=()=>Math.round(car.scrollLeft/car.clientWidth);
-const show=()=>{pos.textContent=(idx()+1)+" / "+n+": "+car.children[idx()].querySelector("h3").textContent};
-car.addEventListener("scroll",show);show();
-document.getElementById("car-prev").onclick=()=>car.scrollBy({left:-car.clientWidth,behavior:"smooth"});
-document.getElementById("car-next").onclick=()=>car.scrollBy({left:car.clientWidth,behavior:"smooth"});
-</script>` : "<p>No Client Apps match.</p>"}
+${apps.length ? `<ul>${rows}</ul>${pager}` : "<p>No Client Apps match.</p>"}
 <h2>Register a Client App</h2>
 <form method="post" action="/admin/clients" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-name">Name</label>
 <input class="gr-text-field" id="new-name" name="name" required></div>
