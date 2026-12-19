@@ -120,9 +120,11 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       return reply.redirect("/admin/users", 303);
     });
 
-    admin.get("/admin/clients", async (_req, reply) => {
+    admin.get<{ Querystring: { q?: string } }>("/admin/clients", async (req, reply) => {
+      const q = (typeof req.query.q === "string" ? req.query.q : "").trim().slice(0, 100);
       const rows = listClients(db)
-        .map((c) => `<li class="gr-card"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(c.name)}</h3> <code>${escapeHtml(c.clientId)}</code></div>
+        .filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))
+        .map((c) => `<li class="gr-card" style="flex:0 0 100%;scroll-snap-align:start"><div class="gr-card__header"><h3 class="gr-card__title">${escapeHtml(c.name)}</h3> <code>${escapeHtml(c.clientId)}</code></div>
 <div class="gr-card__body gr-stack">${c.hasSecret ? "" : "<strong>has no usable secret: delete it and register it again</strong>"}
 <form method="post" action="/admin/clients/${c.id}" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="name-${c.id}">Name</label>
 <input class="gr-text-field" id="name-${c.id}" name="name" value="${escapeHtml(c.name)}" required></div>
@@ -131,7 +133,19 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
 <form method="post" action="/admin/clients/${c.id}/delete" class="gr-card__footer"><button class="gr-button" data-variant="danger">Delete</button></form></li>`)
         .join("");
       return reply.type("text/html").send(
-        page(`<h1>Client Apps</h1><ul class="gr-stack">${rows}</ul>
+        page(`<h1>Client Apps</h1>
+<form method="get" action="/admin/clients" class="gr-cluster" role="search"><div class="gr-field"><label class="gr-field__label" for="client-search">Search by name</label>
+<input class="gr-text-field" id="client-search" type="search" name="q" value="${escapeHtml(q)}"></div><div><button class="gr-button" data-variant="secondary">Search</button>${q ? ' <a href="/admin/clients">Clear</a>' : ""}</div></form>
+${rows ? `<div class="gr-cluster"><button type="button" class="gr-button" data-variant="secondary" id="car-prev" aria-label="Previous Client App">‹</button><span id="car-pos" aria-live="polite"></span><button type="button" class="gr-button" data-variant="secondary" id="car-next" aria-label="Next Client App">›</button></div>
+<ul id="car" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:1rem">${rows}</ul>
+<script>
+const car=document.getElementById("car"),pos=document.getElementById("car-pos"),n=car.children.length;
+const idx=()=>Math.round(car.scrollLeft/car.clientWidth);
+const show=()=>{pos.textContent=(idx()+1)+" / "+n+": "+car.children[idx()].querySelector("h3").textContent};
+car.addEventListener("scroll",show);show();
+document.getElementById("car-prev").onclick=()=>car.scrollBy({left:-car.clientWidth,behavior:"smooth"});
+document.getElementById("car-next").onclick=()=>car.scrollBy({left:car.clientWidth,behavior:"smooth"});
+</script>` : "<p>No Client Apps match.</p>"}
 <h2>Register a Client App</h2>
 <form method="post" action="/admin/clients" class="gr-stack"><div class="gr-field"><label class="gr-field__label" for="new-name">Name</label>
 <input class="gr-text-field" id="new-name" name="name" required></div>
