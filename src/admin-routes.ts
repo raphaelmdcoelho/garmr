@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import { createUser, reissueInvite } from "./admin.js";
+import { createUser, deleteInvitedUser, reissueInvite } from "./admin.js";
 import { accessFor, setAccess } from "./access.js";
 import { latestAudit } from "./audit.js";
 import { escapeHtml, page as layout } from "./html.js";
@@ -81,7 +81,8 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const rows = users
         .map(
           (u) => `<li class="gr-cluster" data-justify="between">${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.has_password ? "" : " — invited"}
-<form method="post" action="/admin/users/${u.id}/invite"><button class="gr-button" data-variant="secondary">Re-issue Invite</button></form></li>`,
+<form method="post" action="/admin/users/${u.id}/invite"><button class="gr-button" data-variant="secondary">Re-issue Invite</button></form>${u.has_password ? "" : `
+<form method="post" action="/admin/users/${u.id}/invite/delete"><button class="gr-button" data-variant="danger">Delete</button></form>`}</li>`,
         )
         .join("");
       return reply.type("text/html").send(
@@ -112,6 +113,11 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const invite = reissueInvite(db, Number(req.params.id), actor(req), now);
       if (!invite) return reply.code(404).send("No such User");
       return reply.type("text/html").send(inviteLinkPage(invite.email, invite.invitePath));
+    });
+
+    admin.post<{ Params: { id: string } }>("/admin/users/:id/invite/delete", async (req, reply) => {
+      if (!deleteInvitedUser(db, Number(req.params.id), actor(req), now)) return reply.code(404).send("No invited User with that id");
+      return reply.redirect("/admin/users", 303);
     });
 
     admin.get("/admin/clients", async (_req, reply) => {

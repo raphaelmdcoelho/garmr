@@ -41,6 +41,18 @@ export function reissueInvite(db: DatabaseSync, userId: number, actor: string, n
   });
 }
 
+/** Deletes a User who has not yet set a password (an Invite issued by mistake) and audits it. Returns false if there is no such User or they are already active. */
+export function deleteInvitedUser(db: DatabaseSync, userId: number, actor: string, now: Clock = Date.now): boolean {
+  return transaction(db, () => {
+    const user = db.prepare("SELECT email FROM users WHERE id = ? AND password_hash IS NULL").get(userId) as { email: string } | undefined;
+    if (!user) return false;
+    db.prepare("DELETE FROM invites WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    recordAudit(db, now, actor, "invite.delete", user.email);
+    return true;
+  });
+}
+
 /** Creates an Admin without a password (the CLI's create-admin) and returns the path of their Invite link. */
 export const createAdmin = (db: DatabaseSync, email: string, now: Clock = Date.now) =>
   createUser(db, email, true, "cli", now).invitePath;

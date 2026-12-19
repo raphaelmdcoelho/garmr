@@ -266,3 +266,14 @@ test("the Users page can be searched by email or name, ignoring case, and escape
   expect(await search('"><script>')).not.toContain("<script>");
   expect(await search("")).toContain("alice@example.com");
 });
+
+test("an Admin can delete an Invite issued by mistake, but not an active User", async () => {
+  const { url, adminCookie } = await setup();
+  const { link } = await createUser(url, adminCookie, "alice@example.com");
+  const del = (id: number) => fetch(`${url}/admin/users/${id}/invite/delete`, { method: "POST", headers: { cookie: adminCookie }, redirect: "manual" });
+
+  expect((await del(2)).status).toBe(303);
+  expect((await fetch(url + link)).status).toBe(404);
+  expect(await (await fetch(`${url}/admin/users`, { headers: { cookie: adminCookie } })).text()).not.toContain("alice@example.com");
+  expect((await del(1)).status).toBe(404); // the Admin has a password
+});
