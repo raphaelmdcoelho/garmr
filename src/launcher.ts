@@ -16,8 +16,11 @@ export function registerLauncher(server: FastifyInstance, db: DatabaseSync, { no
     const links = apps
       .map((c) => `<li class="gr-card"><div class="gr-card__body"><a href="${escapeHtml(c.loginUrl ?? `${new URL(c.redirectUris[0]!).origin}/`)}">${escapeHtml(c.name)}</a></div></li>`)
       .join("");
+    const adminLinks = [["/admin/clients", "Register a Client App"], ["/admin/access", "Grant access"], ["/admin/users", "Users"], ["/admin/audit", "Audit log"], ["/admin/help", "Help"]]
+      .map(([href, label]) => `<span class="gr-badge"><a href="${href}">${label}</a></span>`)
+      .join("");
     const admin = user.isAdmin
-      ? `<h2>Admin</h2><div class="gr-cluster"><a href="/admin/clients">Register a Client App</a><a href="/admin/access">Grant access</a><a href="/admin/users">Users</a><a href="/admin/audit">Audit log</a><a href="/admin/help">Help</a></div>`
+      ? `<section class="gr-card"><div class="gr-card__header"><h2 class="gr-card__title">Admin</h2></div><div class="gr-card__body"><div class="gr-cluster">${adminLinks}</div></div></section>`
       : "";
     return reply
       .header("cache-control", "no-store")
