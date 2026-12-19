@@ -81,8 +81,8 @@ export function registerAdminRoutes(server: FastifyInstance, db: DatabaseSync, {
       const rows = users
         .map(
           (u) => `<li class="gr-cluster" data-justify="between">${escapeHtml(String(u.email))}${u.is_admin ? " (Admin)" : ""}${u.has_password ? "" : " — invited"}
-<form method="post" action="/admin/users/${u.id}/invite"><button class="gr-button" data-variant="secondary">Re-issue Invite</button></form>${u.has_password ? "" : `
-<form method="post" action="/admin/users/${u.id}/invite/delete"><button class="gr-button" data-variant="danger">Delete</button></form>`}</li>`,
+<div class="gr-cluster"><form method="post" action="/admin/users/${u.id}/invite"><button class="gr-button" data-variant="secondary">Re-issue Invite</button></form>${u.has_password ? "" : `
+<form method="post" action="/admin/users/${u.id}/invite/delete"><button class="gr-button" data-variant="danger">Delete</button></form>`}</div></li>`,
         )
         .join("");
       return reply.type("text/html").send(
