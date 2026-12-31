@@ -35,8 +35,8 @@ test("create-admin yields an Invite link that serves a set-password form; unknow
 test("Admin redeems the Invite, signs in with the password and is recognised on /me", async () => {
   const { invitePath, url } = await setup("admin@example.com");
 
-  const redeem = await fetch(url + invitePath, form({ password: "correct horse battery" }));
-  expect(redeem.status).toBe(200);
+  const redeem = await fetch(url + invitePath, { ...form({ password: "correct horse battery" }), redirect: "manual" });
+  expect(redeem.status).toBe(303);
 
   const signin = await fetch(`${url}/signin`, form({ email: "admin@example.com", password: "correct horse battery" }));
   expect(signin.status).toBe(200);
@@ -53,6 +53,18 @@ async function signedInCookie(url: string, invitePath: string, email = "admin@ex
   return cookieOf(await fetch(`${url}/signin`, form({ email, password: "correct horse battery" })));
 }
 
+test("setting the password through an Invite signs the User in and lands on the Launcher", async () => {
+  const { invitePath, url } = await setup();
+
+  const redeem = await fetch(url + invitePath, { ...form({ password: "correct horse battery" }), redirect: "manual" });
+  expect(redeem.status).toBe(303);
+  expect(redeem.headers.get("location")).toBe("/");
+
+  const home = await fetch(`${url}/`, { headers: { cookie: cookieOf(redeem) }, redirect: "manual" });
+  expect(home.status).toBe(200);
+  expect(await home.text()).toContain("Your apps");
+});
+
 test("signing out ends the session", async () => {
   const { invitePath, url } = await setup();
   const cookie = await signedInCookie(url, invitePath);
@@ -65,7 +77,7 @@ test("signing out ends the session", async () => {
 
 test("an Invite can be redeemed only once", async () => {
   const { invitePath, url } = await setup();
-  expect((await fetch(url + invitePath, form({ password: "correct horse battery" }))).status).toBe(200);
+  expect((await fetch(url + invitePath, { ...form({ password: "correct horse battery" }), redirect: "manual" })).status).toBe(303);
 
   const again = await fetch(url + invitePath, form({ password: "another long password" }));
   expect(again.status).toBe(404);
@@ -78,7 +90,7 @@ test("an Invite can be redeemed only once", async () => {
 test("a too-short password is rejected and leaves the Invite usable", async () => {
   const { invitePath, url } = await setup();
   expect((await fetch(url + invitePath, form({ password: "short" }))).status).toBe(400);
-  expect((await fetch(url + invitePath, form({ password: "correct horse battery" }))).status).toBe(200);
+  expect((await fetch(url + invitePath, { ...form({ password: "correct horse battery" }), redirect: "manual" })).status).toBe(303);
 });
 
 test("sign-in is refused for a wrong password, an unknown email, and an Admin who has not redeemed their Invite", async () => {
