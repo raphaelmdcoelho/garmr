@@ -100,6 +100,6 @@ test("a valid Invite still works from an IP that is blocked for bad tokens", asy
   expect((await fetch(`${app.url}/invite/not-a-real-token`, { headers })).status).toBe(429);
 
   const f = form({ password: PASSWORD });
-  const redeem = await fetch(app.url + invite, { ...f, headers: { ...f.headers, ...headers } });
-  expect(redeem.status).toBe(200);
+  const redeem = await fetch(app.url + invite, { ...f, headers: { ...f.headers, ...headers }, redirect: "manual" });
+  expect(redeem.status).toBe(303);
 });

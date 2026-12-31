@@ -12,7 +12,7 @@ test("an Admin creates a User; the User redeems the Invite and signs in as a pla
   expect(res.status).toBe(200);
   expect(link).not.toBe("");
 
-  expect((await fetch(url + link, form({ password: PASSWORD }))).status).toBe(200);
+  expect((await fetch(url + link, { ...form({ password: PASSWORD }), redirect: "manual" })).status).toBe(303);
   const signin = await fetch(`${url}/signin`, form({ email: "alice@example.com", password: PASSWORD }));
   expect(signin.status).toBe(200);
 

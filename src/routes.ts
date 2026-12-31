@@ -115,7 +115,9 @@ export function registerRoutes(server: FastifyInstance, db: DatabaseSync, { now,
       });
       if (!redeemed) return notFound(req, reply);
       await notifyLogout(db, secretKey, redeemed); // a reset ends the User's sessions in the apps as well
-      return reply.type("text/html").send("Password set. You can now sign in.");
+      // Holding the Invite and choosing the password is proof enough: sign in and go to the Launcher.
+      startSession(db, reply, redeemed, now);
+      return reply.redirect("/", 303);
     },
   );
 
